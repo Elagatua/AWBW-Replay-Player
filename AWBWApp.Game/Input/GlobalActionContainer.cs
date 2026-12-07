@@ -61,6 +61,7 @@ namespace AWBWApp.Game.Input
                 new CombinationTrackedKeyBinding(InputKey.G, AWBWGlobalAction.ShowGridLines, SetConfig),
                 new CombinationTrackedKeyBinding(InputKey.F, AWBWGlobalAction.ShowUnitsAndBuildingsInFog, SetConfig),
                 new CombinationTrackedKeyBinding(InputKey.C, AWBWGlobalAction.ShowTileCursor, SetConfig),
+                new CombinationTrackedKeyBinding(InputKey.T, AWBWGlobalAction.ShowReinforcementReach, SetConfig),
             };
 
         protected override IEnumerable<Drawable> KeyBindingInputQueue

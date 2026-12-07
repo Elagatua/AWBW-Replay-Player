@@ -23,6 +23,12 @@ namespace AWBWApp.Game.UI.Replay
     public partial class ReplayPlayerList : Container, IHasContextMenu
     {
         public ReplayBarWidget ReplayBarWidget;
+
+        /// <summary>
+        /// The reinforcement reach controls. Docked here rather than floating so that they follow
+        /// "Swap Sides" along with everything else in this column.
+        /// </summary>
+        public ReinforcementReachPanel ReinforcementReachPanel;
         public ReplayController Controller;
         public SpriteText TerrainNameSprite;
 
@@ -99,6 +105,12 @@ namespace AWBWApp.Game.UI.Replay
                     Padding = new MarginPadding() { Bottom = 25 },
                     Children = new Drawable[]
                     {
+                        ReinforcementReachPanel = new ReinforcementReachPanel
+                        {
+                            Anchor = Anchor.BottomCentre,
+                            Origin = Anchor.BottomCentre,
+                            Margin = new MarginPadding { Bottom = 4 }
+                        },
                         fogDropdown = new TeamOrPlayerDropdown()
                         {
                             Anchor = Anchor.BottomCentre,
@@ -285,6 +297,11 @@ namespace AWBWApp.Game.UI.Replay
 
             currentActivePlayer = playerID;
             currentTurn = turnNumber;
+
+            //The reach panel's unit icons have to be drawn in somebody's colours. Following the active
+            //player keeps them from looking like a claim about one particular side's units.
+            if (Controller.Players.TryGetValue(playerID, out var active) && active.Country.Value != null)
+                ReinforcementReachPanel.SetUnitPath(active.Country.Value.UnitPath);
 
             if (playerListDontReorder.Value)
             {

@@ -1,5 +1,6 @@
 ﻿using System.Collections.Generic;
 using AWBWApp.Game.Game.COs;
+using AWBWApp.Game.Game.Logic;
 using AWBWApp.Game.IO;
 using AWBWApp.Game.UI.Replay;
 using AWBWApp.Game.UI.Select;
@@ -69,6 +70,11 @@ namespace AWBWApp.Game
             SetDefault(AWBWSetting.ShowClock, true);
             SetDefault(AWBWSetting.LockMapPosition, false);
 
+            SetDefault(AWBWSetting.ReplayShowReinforcementReach, false);
+            SetDefault(AWBWSetting.ReinforcementReachUnit, "Tank");
+            SetDefault(AWBWSetting.ReinforcementReachPipeSeamsAsPlains, false);
+            SetDefault(AWBWSetting.ReinforcementReachTransports, ReinforcementReachTransports.None);
+
             SetDefault(AWBWSetting.MapGridBaseColour, new Colour4(42, 91, 139, 255).Lighten(0.2f));
             SetDefault(AWBWSetting.MapGridGridColour, new Colour4(42, 91, 139, 255).Darken(0.8f));
         }
@@ -105,7 +111,11 @@ namespace AWBWApp.Game
         ShowClock,
         LockMapPosition,
         TileInfoHitPoints,
-        CalculatorHitPoints
+        CalculatorHitPoints,
+        ReplayShowReinforcementReach,
+        ReinforcementReachUnit,
+        ReinforcementReachPipeSeamsAsPlains,
+        ReinforcementReachTransports
     }
 
     public enum MapSkin

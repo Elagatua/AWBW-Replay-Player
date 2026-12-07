@@ -110,6 +110,13 @@ namespace AWBWApp.Game.Game.Building
             updateAnimation();
         }
 
+        /// <summary>
+        /// The building as the current fog view's team believes it to be, which is what is drawn while
+        /// <see cref="FogOfWarActive"/> and hidden information is being hidden. Equal to
+        /// <see cref="BuildingTile"/> for anything the team has actually seen.
+        /// </summary>
+        public BuildingTile ShownBuildingTile => shownBuildingTile;
+
         public CountryData GetCurrentCountry() => countryBindindable?.Value;
 
         public void UpdateFogOfWarBuilding(bool unitsShown, string currentTeam)

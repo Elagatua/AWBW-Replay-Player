@@ -19,6 +19,7 @@ using NUnit.Framework;
 using osu.Framework.Allocation;
 using osu.Framework.Bindables;
 using osu.Framework.Development;
+using osu.Framework.Extensions.Color4Extensions;
 using osu.Framework.Graphics;
 using osu.Framework.Graphics.Containers;
 using osu.Framework.Graphics.Primitives;
@@ -68,6 +69,31 @@ namespace AWBWApp.Game.Game.Logic
         public string TerrainName;
 
         private FogOfWarGenerator fogOfWarGenerator;
+
+        private readonly ReinforcementReachDrawable reinforcementReach;
+        private ReinforcementReachGenerator reinforcementReachGenerator;
+
+        private Bindable<bool> showReinforcementReach;
+        private Bindable<string> reinforcementReachUnit;
+        private Bindable<bool> reinforcementReachPipeSeamsAsPlains;
+        private Bindable<ReinforcementReachTransports> reinforcementReachTransports;
+
+        /// <summary>
+        /// Set whenever something the reach field is derived from moves — a building changing hands,
+        /// the weather turning, a power starting or ending. The field itself is rebuilt at most once a
+        /// frame in <see cref="Update"/>, because several of those can land in the same action.
+        /// </summary>
+        private bool reinforcementReachDirty;
+
+        private const double reinforcement_reach_fade = 150;
+
+        private const string pipe_seam_building_type = "PipeSeam";
+
+        /// <summary>
+        /// The last line logged about the reach field, so that a rebuild on every action does not fill
+        /// the log with the same sentence.
+        /// </summary>
+        private string lastReinforcementReachReport;
 
         private readonly EffectAnimationController effectAnimationController;
 
@@ -130,6 +156,7 @@ namespace AWBWApp.Game.Game.Logic
                     LineSize = new Vector2(2),
                     GridColor = new Color4(15, 15, 15, 255),
                 },
+                reinforcementReach = new ReinforcementReachDrawable(),
                 UnitsDrawable = new Container<DrawableUnit>(),
                 TileCursor = CreateTileCursor(),
                 rangeIndicator = new UnitRangeIndicator(),
@@ -161,6 +188,30 @@ namespace AWBWApp.Game.Game.Logic
             showGridlines = settings.GetBindable<bool>(AWBWSetting.ReplayShowGridOverMap);
             showGridlines.BindValueChanged(x => grid.FadeTo(x.NewValue ? 1 : 0, 400, Easing.OutQuint), true);
             showTileCursor = settings.GetBindable<bool>(AWBWSetting.ShowTileCursor);
+
+            showReinforcementReach = settings.GetBindable<bool>(AWBWSetting.ReplayShowReinforcementReach);
+            reinforcementReachUnit = settings.GetBindable<string>(AWBWSetting.ReinforcementReachUnit);
+
+            showReinforcementReach.BindValueChanged(_ =>
+            {
+                //A toggle is the user asking for it now, so it is not held back the way a map start is.
+                fadeReinforcementReach(0);
+                MarkReinforcementReachDirty();
+            }, true);
+
+            reinforcementReachUnit.BindValueChanged(_ => MarkReinforcementReachDirty());
+
+            reinforcementReachPipeSeamsAsPlains = settings.GetBindable<bool>(AWBWSetting.ReinforcementReachPipeSeamsAsPlains);
+            reinforcementReachPipeSeamsAsPlains.BindValueChanged(_ => MarkReinforcementReachDirty());
+
+            reinforcementReachTransports = settings.GetBindable<ReinforcementReachTransports>(AWBWSetting.ReinforcementReachTransports);
+            reinforcementReachTransports.BindValueChanged(_ => MarkReinforcementReachDirty());
+
+            //Snow and rain change every movement cost on the map, so the whole field has to go.
+            CurrentWeather.BindValueChanged(_ => MarkReinforcementReachDirty());
+
+            revealUnknownInformation.BindValueChanged(_ => MarkReinforcementReachDirty());
+
             ShoalGenerator = new CustomShoalGenerator(TerrainTileStorage, BuildingStorage);
         }
 
@@ -191,6 +242,11 @@ namespace AWBWApp.Game.Game.Logic
 
             MapSize = loadingMap.Size;
             TerrainName = "";
+
+            //The loading map is a different size to whatever was here, and the overlay's drawables are
+            //still sized for the old one. Dropping the generator parks it until SetToInitialGameState
+            //builds both again together.
+            reinforcementReachGenerator = null;
 
             TileGrid.ClearToSize(MapSize);
             BuildingGrid.ClearToSize(MapSize);
@@ -356,6 +412,14 @@ namespace AWBWApp.Game.Game.Logic
             fogOfWarGenerator = new FogOfWarGenerator(this);
             fogOfWarGenerator.FogOfWar.BindValueChanged(x => updateFog(x.NewValue));
 
+            reinforcementReachGenerator = new ReinforcementReachGenerator(this);
+            reinforcementReach.NewStart(this, reinforcementReachGenerator, getPlayerColours());
+            MarkReinforcementReachDirty();
+
+            //PlayerInfo is rebuilt on every load, so these bindings die with the players they are on.
+            foreach (var player in ReplayController.Players)
+                player.Value.Country.BindValueChanged(_ => refreshReinforcementReachColours());
+
             AutoSizeAxes = Axes.Both;
             SetDrawableSize(new Vector2(MapSize.X * DrawableTile.BASE_SIZE.X, (MapSize.Y + 1) * DrawableTile.BASE_SIZE.Y));
 
@@ -398,6 +462,11 @@ namespace AWBWApp.Game.Game.Logic
                     }
                 }
             }
+
+            //The furthest corner starts last, and units are the last thing to start on any tile. Waiting
+            //out that one covers everything, whether or not the map actually has a unit in the corner.
+            var slowestStart = (MapSize.X + MapSize.Y - 2) * 40 + 50;
+            fadeReinforcementReach((slowestStart + 275) * inverseSpeed);
         }
 
         protected override void Update()
@@ -406,6 +475,9 @@ namespace AWBWApp.Game.Game.Logic
 
             if (!HasLoadedMap)
                 return;
+
+            if (reinforcementReachDirty)
+                rebuildReinforcementReach();
 
             var cursor = inputManager.CurrentState.Mouse.Position;
             UpdateTileCursor(cursor);
@@ -820,6 +892,11 @@ namespace AWBWApp.Game.Game.Logic
 
         public void UpdateBuilding(ReplayBuilding awbwBuilding, bool setBuildingToReady)
         {
+            //Captures, destroyed pipe seams and fired silos all funnel through here, and each of them can
+            //move the reach field. The DrawableBuilding is replaced rather than mutated on a change of
+            //hands, so there is no ownership bindable to listen to instead.
+            MarkReinforcementReachDirty();
+
             var tilePosition = awbwBuilding.Position;
 
             if (!BuildingGrid.TryGet(tilePosition, out DrawableBuilding building))
@@ -993,6 +1070,10 @@ namespace AWBWApp.Game.Game.Logic
 
                 case AWBWGlobalAction.ShowTileCursor:
                     showTileCursor.Value = !showTileCursor.Value;
+                    return true;
+
+                case AWBWGlobalAction.ShowReinforcementReach:
+                    showReinforcementReach.Value = !showReinforcementReach.Value;
                     return true;
             }
 
@@ -1213,16 +1294,9 @@ namespace AWBWApp.Game.Game.Logic
             {
                 if (visited.Contains(position))
                     return;
-                if (!TryGetTerrainTypeAndMovementCostsForTile(position, out var terrainType, out var moveCosts))
-                    return;
 
-                if (!moveCosts.TryGetValue(unit.UnitData.MovementType, out var cost))
+                if (!TryGetMoveCost(position, unit.UnitData.MovementType, dayToDay, out var cost))
                     return;
-
-                if (dayToDay.MoveCostPerTile != null && CurrentWeather.Value != WeatherType.Snow)
-                    cost = dayToDay.MoveCostPerTile.Value;
-                else if (CurrentWeather.Value != WeatherType.Clear)
-                    cost = GetMovementCostForCurrentWeather(unit.UnitData.MovementType, terrainType, cost, dayToDay.WeatherWithNoMovementAffect, dayToDay.WeatherWithAdditionalMovementAffect);
 
                 if (movement + cost <= movementRange)
                     queue.Enqueue(position, movement + cost);
@@ -1243,7 +1317,377 @@ namespace AWBWApp.Game.Game.Logic
             }
         }
 
-        protected bool TryGetTerrainTypeAndMovementCostsForTile(Vector2I position, out TerrainType terrainType, out Dictionary<MovementType, int> moveCosts)
+        /// <summary>
+        /// Flags the reinforcement reach field as out of date. Cheap, and safe to call repeatedly —
+        /// the rebuild happens once in <see cref="Update"/>, not here.
+        /// </summary>
+        /// <remarks>
+        /// There is deliberately no undo counterpart. The field is derived from the map as it stands,
+        /// so stepping backwards through the replay simply rebuilds it from the restored state.
+        /// </remarks>
+        public void MarkReinforcementReachDirty() => reinforcementReachDirty = true;
+
+        /// <summary>
+        /// Brings the overlay to whatever <see cref="AWBWSetting.ReplayShowReinforcementReach"/> says it
+        /// should be, optionally after a wait.
+        /// </summary>
+        /// <param name="delay">
+        /// How long to hold it back first. Used at map start so the overlay does not sit at full
+        /// strength over tiles that are still flying in. <see cref="ScheduleUpdateToGameState"/> finishes
+        /// transforms on the whole map, so stepping the replay before the wait is up simply shows it.
+        /// </param>
+        private void fadeReinforcementReach(double delay)
+        {
+            reinforcementReach.ClearTransforms();
+
+            if (!showReinforcementReach.Value)
+            {
+                reinforcementReach.FadeOut(reinforcement_reach_fade, Easing.OutQuint);
+                return;
+            }
+
+            if (delay > 0)
+                reinforcementReach.Alpha = 0;
+
+            reinforcementReach.Delay(delay).FadeIn(reinforcement_reach_fade, Easing.OutQuint);
+        }
+
+        /// <summary>
+        /// Repaints the overlay after someone changes a player's country in the player list. The field
+        /// is keyed by player rather than by country, so only the colours move — nothing is recomputed.
+        /// </summary>
+        private void refreshReinforcementReachColours() => reinforcementReach.SetPlayerColours(getPlayerColours());
+
+        /// <summary>
+        /// Logs what the last rebuild did, but only when that changes. The field is rebuilt on most
+        /// actions, so logging every one would bury the interesting line; logging only on a change
+        /// still catches a map that comes up blank and a map that stops being blank.
+        /// </summary>
+        private void reportReinforcementReach(string report)
+        {
+            if (report == lastReinforcementReachReport)
+                return;
+
+            lastReinforcementReachReport = report;
+            Logger.Log($"Reinforcement reach [{TerrainName}] {report}", level: LogLevel.Verbose);
+        }
+
+        /// <summary>
+        /// Counted through the same fog gate the sources use, so it cannot report buildings the viewer
+        /// is not allowed to know about.
+        /// </summary>
+        private int countVisibleBuildingsOfType(string buildingType)
+        {
+            var count = 0;
+
+            foreach (var building in BuildingGrid)
+            {
+                if (GetReachBuildingTileOf(building).BuildingType == buildingType)
+                    count++;
+            }
+
+            return count;
+        }
+
+        private int countBuildings()
+        {
+            var count = 0;
+
+            foreach (var _ in BuildingGrid)
+                count++;
+
+            return count;
+        }
+
+        private int countOwnedReachTiles()
+        {
+            var field = reinforcementReachGenerator?.Reach.Value;
+
+            if (field == null)
+                return 0;
+
+            var count = 0;
+
+            for (int x = 0; x < field.GetLength(0); x++)
+            {
+                for (int y = 0; y < field.GetLength(1); y++)
+                {
+                    if (field[x, y].OwnerID.HasValue)
+                        count++;
+                }
+            }
+
+            return count;
+        }
+
+        /// <summary>
+        /// This tile's reading in the reinforcement reach field. Unowned, at infinite distance, while
+        /// the overlay is off or has not been built yet.
+        /// </summary>
+        public ReinforcementReachTile GetReinforcementReachAt(Vector2I position)
+        {
+            var field = reinforcementReachGenerator?.Reach.Value;
+
+            if (field == null || position.X < 0 || position.Y < 0 || position.X >= field.GetLength(0) || position.Y >= field.GetLength(1))
+                return new ReinforcementReachTile { Arrival = float.PositiveInfinity, Margin = float.PositiveInfinity };
+
+            return field[position.X, position.Y];
+        }
+
+        private void rebuildReinforcementReach()
+        {
+            reinforcementReachDirty = false;
+
+            if (reinforcementReachGenerator == null)
+                return;
+
+            if (!showReinforcementReach.Value || ReplayController == null)
+            {
+                reinforcementReachGenerator.Clear();
+                reportReinforcementReach(showReinforcementReach.Value ? "off: no replay controller" : "off: overlay disabled");
+                return;
+            }
+
+            if (!UnitStorage.TryGetUnitByCode(reinforcementReachUnit.Value, out var unitData))
+            {
+                reinforcementReachGenerator.Clear();
+                reportReinforcementReach($"blank: '{reinforcementReachUnit.Value}' is not a unit in Units.json");
+                return;
+            }
+
+            var players = buildReinforcementReachPlayers(unitData);
+
+            //An empty field is usually the correct answer rather than a fault — a map whose only airports
+            //are still neutral genuinely has nowhere to build a copter from — so it is reported to the
+            //log and drawn as nothing at all, without interrupting the user.
+            if (players.Count <= 0)
+            {
+                var buildingType = GetProductionBuildingType(unitData.MovementType);
+
+                reinforcementReachGenerator.Clear();
+                reportReinforcementReach($"blank: no {buildingType} owned by any surviving player, for {unitData.Name}"
+                                         + $" (map has {countBuildings()} buildings, {countVisibleBuildingsOfType(buildingType)} of that type,"
+                                         + $" fog reveal {revealUnknownInformation.Value})");
+                return;
+            }
+
+            reinforcementReachGenerator.Generate(unitData.MovementType, players, reinforcementReachPipeSeamsAsPlains.Value);
+
+            reportReinforcementReach($"{unitData.Name}: {players.Count} players, {players.Sum(x => x.Sources.Count)} sources,"
+                                     + $" {players.Sum(x => x.Transports.Count)} transports,"
+                                     + $" {countOwnedReachTiles()}/{MapSize.X * MapSize.Y} tiles owned, alpha {reinforcementReach.Alpha:0.00}");
+        }
+
+        private List<ReinforcementReachPlayer> buildReinforcementReachPlayers(UnitData unitData)
+        {
+            var players = new List<ReinforcementReachPlayer>();
+
+            var buildingType = GetProductionBuildingType(unitData.MovementType);
+            if (buildingType == null)
+                return players;
+
+            var byPlayer = new Dictionary<long, ReinforcementReachPlayer>();
+
+            foreach (var building in BuildingGrid)
+            {
+                var owner = GetReachOwnerOf(building);
+                if (!owner.HasValue)
+                    continue;
+
+                //The shown tile is what decides the type too, so a base the viewer has only ever seen as
+                //a neutral city does not quietly start producing tanks.
+                var tile = GetReachBuildingTileOf(building);
+                if (tile.BuildingType != buildingType)
+                    continue;
+
+                if (!ReplayController.Players.TryGetValue(owner.Value, out var info) || info.Eliminated.Value)
+                    continue;
+
+                if (!byPlayer.TryGetValue(owner.Value, out var player))
+                {
+                    var activePower = ReplayController.GetActivePowerForPlayer(owner.Value);
+
+                    player = new ReinforcementReachPlayer
+                    {
+                        PlayerID = owner.Value,
+                        DayToDay = info.ActiveCO.Value.CO.DayToDayPower,
+                        MovementRange = unitData.MovementRange + (activePower?.MovementRangeIncrease ?? 0)
+                    };
+
+                    addReinforcementReachTransports(player, unitData, activePower?.MovementRangeIncrease ?? 0);
+
+                    byPlayer.Add(owner.Value, player);
+                    players.Add(player);
+                }
+
+                player.Sources.Add(building.MapPosition);
+            }
+
+            return players;
+        }
+
+        /// <summary>
+        /// The units the reinforcement reach overlay offers to measure. Deliberately a handful rather
+        /// than everything buildable: these four span the movement types that actually read differently
+        /// on a map — foot over mountains, tyres down roads, treads, and air ignoring all of it.
+        /// </summary>
+        public static readonly string[] MEASURABLE_UNITS = { "Infantry", "Recon", "Tank", "B-Copter" };
+
+        /// <summary>
+        /// What each transport will carry, and whether it counts as naval. The player normally never
+        /// needs these rules — it replays loads rather than validating them — so this is the only place
+        /// in the codebase that states them, and it exists solely for the reach overlay.
+        /// </summary>
+        /// <remarks>
+        /// Capacity is deliberately ignored. The overlay asks whether a route exists at all, and a
+        /// lander being full this turn says nothing about whether the route is there.
+        /// </remarks>
+        private static readonly Dictionary<string, (MovementType Carries, bool Naval)> transport_rules = new Dictionary<string, (MovementType, bool)>
+        {
+            //Landers take anything that drives or walks; black boats only foot soldiers.
+            { "Lander", (MovementType.LightInf | MovementType.HeavyInf | MovementType.Tire | MovementType.Tread, true) },
+            { "Black Boat", (MovementType.LightInf | MovementType.HeavyInf, true) },
+            { "Cruiser", (MovementType.Air, true) },
+            { "Carrier", (MovementType.Air, true) },
+            { "APC", (MovementType.LightInf | MovementType.HeavyInf, false) },
+            { "T-Copter", (MovementType.LightInf | MovementType.HeavyInf, false) }
+        };
+
+        /// <summary>
+        /// Collects the player's transports that are on the board right now and could carry the unit
+        /// being measured.
+        /// </summary>
+        /// <remarks>
+        /// Only what is actually standing there — a transport that could be built later is already
+        /// covered by the production buildings. A transport being carried itself does not count, since
+        /// it is not where it appears to be.
+        /// </remarks>
+        private void addReinforcementReachTransports(ReinforcementReachPlayer player, UnitData unitData, int movementRangeIncrease)
+        {
+            var allowed = reinforcementReachTransports.Value;
+
+            if (allowed == ReinforcementReachTransports.None)
+                return;
+
+            foreach (var unit in GetDrawableUnitsFromPlayer(player.PlayerID))
+            {
+                if (unit.BeingCarried.Value)
+                    continue;
+
+                if (!revealUnknownInformation.Value && unit.FogOfWarActive.Value)
+                    continue;
+
+                if (!transport_rules.TryGetValue(unit.UnitData.Name, out var rule))
+                    continue;
+
+                if (allowed == ReinforcementReachTransports.NavalOnly && !rule.Naval)
+                    continue;
+
+                if ((rule.Carries & unitData.MovementType) == 0)
+                    continue;
+
+                player.Transports.Add(new ReinforcementReachTransport
+                {
+                    Position = unit.MapPosition,
+                    MovementType = unit.UnitData.MovementType,
+                    MovementRange = unit.UnitData.MovementRange + movementRangeIncrease
+                });
+            }
+        }
+
+        /// <summary>
+        /// Which building produces a unit of this movement type, by <see cref="BuildingTile.BuildingType"/>.
+        /// </summary>
+        /// <returns><c>null</c> for movement types nothing builds — pipe runners have no source building.</returns>
+        private static string GetProductionBuildingType(MovementType moveType)
+        {
+            switch (moveType)
+            {
+                case MovementType.LightInf:
+                case MovementType.HeavyInf:
+                case MovementType.Tire:
+                case MovementType.Tread:
+                    return "Base";
+
+                case MovementType.Air:
+                    return "Airport";
+
+                case MovementType.Sea:
+                case MovementType.Lander:
+                    return "Port";
+
+                default:
+                    return null;
+            }
+        }
+
+        /// <summary>
+        /// The building as the reach field is allowed to see it. In a fogged replay with hidden
+        /// information hidden, that is what the viewing team last saw rather than what is really there —
+        /// otherwise the overlay would mark out every base the viewer has not scouted.
+        /// </summary>
+        private BuildingTile GetReachBuildingTileOf(DrawableBuilding building)
+        {
+            if (revealUnknownInformation.Value || !building.FogOfWarActive.Value)
+                return building.BuildingTile;
+
+            return building.ShownBuildingTile;
+        }
+
+        private long? GetReachOwnerOf(DrawableBuilding building)
+        {
+            if (revealUnknownInformation.Value || !building.FogOfWarActive.Value)
+                return building.OwnerID;
+
+            return getPlayerIDFromCountryID(building.ShownBuildingTile.CountryID);
+        }
+
+        private Dictionary<long, Color4> getPlayerColours()
+        {
+            var colours = new Dictionary<long, Color4>();
+
+            if (ReplayController == null)
+                return colours;
+
+            foreach (var player in ReplayController.Players)
+            {
+                var country = player.Value.Country.Value;
+                if (country == null)
+                    continue;
+
+                colours[player.Key] = Color4Extensions.FromHex(country.Colours["playerList"]);
+            }
+
+            return colours;
+        }
+
+        /// <summary>
+        /// The movement points <paramref name="moveType"/> spends to enter <paramref name="position"/>,
+        /// with the current weather and the CO's day to day power already applied.
+        /// </summary>
+        /// <returns>
+        /// <c>false</c> when the tile is off the map, or when this movement type cannot enter it at all —
+        /// a movement type absent from a tile's <see cref="TerrainTile.MovementCostsPerType"/> is impassable.
+        /// </returns>
+        public bool TryGetMoveCost(Vector2I position, MovementType moveType, COPower dayToDay, out int cost, bool pipeSeamsAsPlains = false)
+        {
+            cost = 0;
+
+            if (!TryGetTerrainTypeAndMovementCostsForTile(position, out var terrainType, out var moveCosts, pipeSeamsAsPlains))
+                return false;
+
+            if (!moveCosts.TryGetValue(moveType, out cost))
+                return false;
+
+            if (dayToDay.MoveCostPerTile != null && CurrentWeather.Value != WeatherType.Snow)
+                cost = dayToDay.MoveCostPerTile.Value;
+            else if (CurrentWeather.Value != WeatherType.Clear)
+                cost = GetMovementCostForCurrentWeather(moveType, terrainType, cost, dayToDay.WeatherWithNoMovementAffect, dayToDay.WeatherWithAdditionalMovementAffect);
+
+            return true;
+        }
+
+        protected bool TryGetTerrainTypeAndMovementCostsForTile(Vector2I position, out TerrainType terrainType, out Dictionary<MovementType, int> moveCosts, bool pipeSeamsAsPlains = false)
         {
             if (position.X < 0 || position.X >= MapSize.X || position.Y < 0 || position.Y >= MapSize.Y)
             {
@@ -1254,6 +1698,17 @@ namespace AWBWApp.Game.Game.Logic
 
             if (TryGetDrawableBuilding(position, out var building))
             {
+                //An intact seam is a wall a player can choose to knock down, so the reach overlay can be
+                //asked to cost it as though they already had. Blown seams are terrain, not buildings, so
+                //they never reach this branch and need no special case.
+                if (pipeSeamsAsPlains && building.BuildingTile.BuildingType == pipe_seam_building_type)
+                {
+                    var plain = TerrainTileStorage.GetTileByCode("Plain");
+                    moveCosts = plain.MovementCostsPerType;
+                    terrainType = plain.TerrainType;
+                    return true;
+                }
+
                 moveCosts = building.BuildingTile.MovementCostsPerType;
                 terrainType = TerrainType.Building;
             }

@@ -1028,6 +1028,10 @@ namespace AWBWApp.Game.Game.Logic
             if (replayData == null)
                 return;
 
+            //Every action that can move the reinforcement reach field also lands here — powers starting
+            //and expiring most of all, which is what moves MoveCostPerTile and MovementRangeIncrease.
+            Map?.MarkReinforcementReachDirty();
+
             //Sonja HP Check
             foreach (var player in Players)
             {
