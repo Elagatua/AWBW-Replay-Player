@@ -1,0 +1,294 @@
+# Reinforcement reach
+
+An optional map overlay that shades every tile by **how soon each player could put
+a freshly built unit on it**, and so by which player the tile belongs to and by how
+much. Toggled with `T` or from *Map Visual Settings → Show Reinforcement Reach*;
+its options then appear in a panel at the bottom of the player list column.
+
+It measures *reinforcement latency*, not current control. See
+[What it does not claim](#what-it-does-not-claim), which is the part most likely to
+be misread.
+
+## The quantity
+
+For a chosen reference unit (default Tank) and each player `p`:
+
+| Field on [`ReinforcementReachTile`](../AWBWApp.Game/Game/Logic/ReinforcementReachMap.cs) | Meaning |
+|---|---|
+| `OwnerID` | the player whose production reaches this tile soonest |
+| `Arrival` | fractional turns for that player to arrive |
+| `Margin` | how much later the next soonest player arrives |
+
+`Margin` is where "safe" actually lives. 0 is a dead heat — a true frontline. 2 or
+more means the owner gets a whole turn to react before anyone else can be there.
+
+### Which units can be measured
+
+`GameMap.MEASURABLE_UNITS` — Infantry, Recon, Tank, B-Copter — rather than
+everything buildable. Offering all twenty-odd overflowed the menu off the bottom of
+the screen with no way to scroll to it, and these four already span the movement
+types that read differently on a map: foot over mountains, tyres down roads, treads,
+and air ignoring terrain entirely.
+
+The generator itself has no such limit; widen the array to widen the menu.
+
+### Qualifying buildings
+
+Matched to the unit's `MovementType` by
+`GameMap.GetProductionBuildingType`, so the sources are the buildings that could
+really produce it:
+
+| `MovementType` | `BuildingType` |
+|---|---|
+| `LightInf`, `HeavyInf`, `Tire`, `Tread` | `Base` |
+| `Air` | `Airport` |
+| `Sea`, `Lander` | `Port` |
+| `Pipe` | none — piperunners have no source building, so they cannot be measured |
+
+A player with no qualifying building has no field and drops out of the comparison.
+Tiles nobody can reach are left untinted. Eliminated players are skipped.
+
+## The algorithm
+
+[`ReinforcementReachGenerator`](../AWBWApp.Game/Game/Logic/ReinforcementReachGenerator.cs)
+runs a multi-turn Dijkstra. It is a generalisation of the one-move range display in
+`GameMap.getMovementTiles`, and the two now share their cost lookup —
+`GameMap.TryGetMoveCost`, which applies weather and the CO's day to day power — so
+they cannot drift apart.
+
+Search state per tile is `(turns, spent)`, where `spent` is movement used so far in
+the turn of arrival. Relaxing `u → v` across a tile of cost `c`:
+
+- `c > range` — `v` cannot be entered by this unit at all. Skip it.
+- `spent + c <= range` — `(turns, spent + c)`, same turn.
+- otherwise — `(turns + 1, c)`, a new turn.
+
+That is legal because a unit may end its turn on any tile it can enter, and the
+overlay ignores occupancy, so there is never a blocked stopping point.
+
+**Seeding.** A unit cannot move on the turn it is built, so each source building is
+seeded at `(0, range)` — turn 0 with nothing left to spend. The first step out of it
+is therefore forced into turn 1, which makes "one tank move away" read as 1.
+
+**Priority key.** `turns * (range + 1) + spent`. Since `spent <= range` this only
+ever increases along an edge (by `c` within a turn, by at least 1 across one), so an
+ordinary `PriorityQueue<Vector2I, int>` is a correct Dijkstra.
+
+**Fractional arrival.** `turns - 1 + spent / range`. A source building reads exactly
+0, the far edge of the first turn's reach reads 1.0, and one point into the second
+turn reads 1.167. Without the fraction the whole map collapses into three or four
+flat bands.
+
+`Arrival` costs one multi-source pass per player, which is why the whole field
+rebuilds comfortably inside a frame.
+
+## Invalidation
+
+The overlay is **derived state, like fog**: nothing is stored on an action and
+nothing is undone. The field is rebuilt from whatever the map currently holds, which
+is what keeps it clear of `GoToPreviousAction` — see
+[gotchas.md](gotchas.md#undo-must-be-exactly-symmetric) for why that matters.
+
+`GameMap.MarkReinforcementReachDirty` sets a flag; `GameMap.Update` rebuilds at most
+once a frame. It is marked from:
+
+- `GameMap.UpdateBuilding` — the one funnel for captures, destroyed pipe seams and
+  fired silos. A change of hands **replaces** the `DrawableBuilding` rather than
+  mutating it, so there is no ownership bindable to subscribe to instead.
+- `CurrentWeather` — snow and rain change every movement cost on the map.
+- `ReplayController.UpdateFogOfWar` — already called at every power start and expiry,
+  which is what moves `MoveCostPerTile` and `MovementRangeIncrease`.
+- the overlay's own settings.
+
+`setToLoading` drops the generator, because the loading map is a different size to
+whatever was being played.
+
+## Fog
+
+In a fogged replay with hidden information hidden, sources come from
+`DrawableBuilding.ShownBuildingTile` — what the viewing team last saw — rather than
+the true owner. Otherwise the overlay would quietly mark out every base the viewer
+has never scouted.
+
+## Rendering
+
+[`ReinforcementReachDrawable`](../AWBWApp.Game/UI/ReinforcementReachDrawable.cs) is a
+grid of one drawable per tile bound to the generator's field, sitting above the
+building grid and below units.
+
+- **Tint** — the owner's country colour, alpha scaled by `Margin` from 0.14 at a dead
+  heat to 0.45 at two clear turns.
+- **Seam outline** — a 1px border on tiles with a margin of 0.5 or less. The seam is
+  the only part of the field either side can still argue over, so it is the part
+  worth drawing a line around.
+
+When a map is first shown it is held back until `animateStart`'s fly-in has
+finished, then faded in over 150ms — otherwise it sits at full strength over tiles
+that are still arriving. `ScheduleUpdateToGameState` finishes transforms across the
+whole map, so stepping the replay before that wait is up just shows it immediately.
+Toggling the setting is never delayed.
+
+Changing a player's country from the player list repaints the overlay through
+`SetPlayerColours`. The field is keyed by player rather than country, so nothing is
+recomputed — and `getPlayerIDFromCountryID` resolves against `OriginalCountryID`,
+which a country change does not touch.
+
+> `UI/FogOfWarDrawable.cs` looks like the precedent for this and reads like one, but
+> it is dead code — nothing constructs it. Fog is actually drawn through per-tile
+> `FogOfWarActive` bindables on `DrawableTile`. The reach overlay is a real container,
+> so it is the live example of the pattern.
+
+## Settings
+
+| `AWBWSetting` | Default |
+|---|---|
+| `ReplayShowReinforcementReach` | false |
+| `ReinforcementReachUnit` | `Tank` |
+| `ReinforcementReachPipeSeamsAsPlains` | false |
+| `ReinforcementReachTransports` | `None` |
+
+## Transports
+
+With `ReinforcementReachTransports` set past `None`, transports **already standing on
+the board** become ferries. Only those — a transport that could be built later is
+already accounted for by the production buildings that would build it.
+
+`GameMap.transport_rules` is the only place in this codebase that states what carries
+what, because the player otherwise never needs to know: it replays loads rather than
+validating them. Landers take anything that walks or drives, black boats and APCs and
+T-Copters take foot soldiers, cruisers and carriers take aircraft. `NavalOnly` keeps
+the first four; `All` adds the APC and the T-Copter. Capacity is ignored, since a
+lander being full this turn says nothing about whether the route exists.
+
+A ferry needs no special rule to stay in its own water: both legs are searched with
+the *transport's* movement type, so a lander is confined to the stretch of sea it is
+already floating in, for the same reason a tank is confined to land.
+
+### What a crossing costs
+
+A transport is not a bridge fixed where it happens to be standing — it can sail over,
+take a unit aboard and sail back — so a trip is searched as **two legs**.
+
+1. **Empty.** Where the transport can get to on its own, from where it is now.
+2. **Loaded.** Where it can get to carrying the unit, searched from every tile the two
+   of them could meet on.
+
+A pickup tile is any tile leg one reaches that the unit can reach the side of, and it
+happens on the **later** of the two arrivals, since both have to be there. Leg two is
+one search seeded at every such tile at its own turn, which is why a transport parked
+far from the nearest base is still worth something.
+
+Measuring only from where the transport currently stands was the earlier model and was
+wrong whenever the transport had moved off the loading point — in a channel more than
+one tile wide it found no boarding tile at all and the ferry simply vanished.
+
+A unit put ashore cannot move until the turn after, so each drop point is seeded with
+its turn already spent — the same state a production building is seeded in, and for the
+same reason. A drop beside the pickup tile itself is kept rather than suppressed,
+because a transport that has not yet moved really can load a unit and set it down on
+the far side of a one tile channel in that same turn.
+
+Two simplifications are deliberate. Stepping aboard is assumed to fit in the turn the
+unit arrives alongside, which is slightly generous when it arrives with no movement
+left. And a unit rides **one** ferry: it is never carried to a second transport and
+taken further, because a second pass would need the first pass's drop turns for very
+little gain.
+
+**Pipe seams as plains** costs an intact seam as though it had already been blown.
+Players break seams to open a route precisely to change reinforcement distance, so
+on maps built around that the interesting field is the one after the break. It is
+scoped to the overlay: `TryGetMoveCost` takes the flag as an argument, and the unit
+range display passes the default, so selecting a unit still shows where it can
+really go. Broken seams are terrain rather than buildings, so they never reach that
+branch and need no special case.
+
+### Where the controls live
+
+The menu under **Map Visual Settings** carries only the on/off toggle, and `T` does
+the same. Everything it controls lives in
+[`ReinforcementReachPanel`](../AWBWApp.Game/UI/Replay/ReinforcementReachPanel.cs),
+docked into the bottom of the player list column beside the fog dropdown and the
+optional control bar. Driving the measured unit through three levels of submenu was
+more friction than a setting you flick between while reading a position is worth.
+
+Docking it there rather than floating it means it follows **Swap Sides** without
+knowing that setting exists, and it cannot cover the map. It hides by fading to
+alpha 0, which makes it not present, so the column's own auto size closes the gap
+instead of leaving a hole.
+
+The panel looks each unit up with `UnitStorage.GetUnitByCode`, which throws, so
+`MEASURABLE_UNITS` drifting away from `Units.json` fails at startup rather than
+silently showing an empty overlay. Its buttons are drawn with the active player's
+unit sprites, refreshed from `sortList` — the overlay measures every player at once,
+so that is only about the icons not looking like a claim about one side.
+
+> A **reinforcement depth** channel — how many of the owner's bases could feed a
+> tile within a horizon of *k* turns — was built and then removed. It counted
+> correctly but read poorly as a square growing inside each tile, and the horizon
+> slider it needed meant nothing on its own, since it only ever capped that count.
+> The generator would need a pass per *building* rather than per player to bring it
+> back.
+
+## What it does not claim
+
+- **It is not a control map.** By turn 15 the front is made of units already on the
+  field, not of units walking out of bases. This measures how long until a *fresh*
+  unit can arrive, which coincides with control in the opening and diverges later.
+  The name says so on purpose.
+- Funds are ignored. Four bases in reach does not mean four tanks are affordable.
+- Transports are ignored unless asked for, so on the default setting reach across water
+  is understated on naval maps. Even switched on, only transports already on the board
+  count, and only one hop each.
+- Neutral buildings are not sources, even when one is plainly about to fall to a
+  particular player. Weighting them by who would capture first is recursive.
+- Occupancy and blocking are ignored — reach assumes an empty board.
+- `Teleport Tile` has no movement logic anywhere in this codebase. The existing range
+  display is already wrong on teleporter maps and this inherits that.
+
+## Diagnosing a blank overlay
+
+Every rebuild reports itself through `reportReinforcementReach`, but only when the
+line would differ from the last one — the field rebuilds on most actions, so logging
+each one would bury the interesting case. A healthy map logs:
+
+```
+Reinforcement reach [1vs1 Stalingrad] Tank: 2 players, 4 sources, 380/441 tiles owned, alpha 1.00
+```
+
+and a blank one says which of the three ways out it took: the overlay being off, a
+unit code absent from `Units.json`, or no qualifying building owned by any surviving
+player — the last of which also prints the building count and the fog reveal
+setting, since those are what decide which buildings count as sources.
+
+`alpha` is reported because a correct field can still be invisible. If tiles are
+owned and alpha is 0, the problem is the fade rather than the search.
+
+Logs are at `%AppData%\AWBWReplayPlayer\logs\runtime.log`.
+
+Nothing is shown on screen when the field comes out empty — no notification, no
+message. A blank overlay is far more often correct than broken, and interrupting
+someone for picking B-Copter on a map without airports is a heavier response than
+picking a different unit deserves. The log line is the whole diagnosis.
+
+### The blank that is not a bug
+
+A map can legitimately have no sources for the measured unit, and then the overlay
+is correctly empty. 1vs1 Stalingrad is the worked example: its only two airports are
+**neutral**, and neutral buildings are deliberately not sources, so measuring
+B-Copter there produces nothing at all until somebody captures one. Measuring Tank
+on the same map is fine — it has four bases.
+
+The setting persists across replays, so a unit chosen on one map silently produces
+an empty overlay on the next. That is the likeliest explanation for any report of
+the overlay "not rendering", and it is why the log names the building type it looked
+for.
+
+## Tests
+
+[`TestSceneReinforcementReach`](../AWBWApp.Game.Tests/Visual/Logic/TestSceneReinforcementReach.cs)
+builds a 13×5 plain map with one base at each end, where a Tank spends one point a
+tile out of six a turn and every figure can be worked out by hand.
+
+Note that assertions read the *owner's* numbers, not a particular player's. On that
+map every tile of the bases' own row is within one turn of one end or the other, so
+the spill into a second turn has to be looked for off that row.

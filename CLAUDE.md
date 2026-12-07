@@ -18,6 +18,9 @@ An Advance Wars By Web replay player, built on osu!framework (C#, .NET).
   `Buildings.json`, `COs.json`, `Countries.json`
 - [docs/damage.md](docs/damage.md) — the damage formula and its charts; read
   before touching anything under `Game/Damage/`
+- [docs/reinforcement-reach.md](docs/reinforcement-reach.md) — the territory
+  overlay and its multi-turn movement search; read before changing movement
+  costs, since the overlay and the range display now share them
 - [docs/gotchas.md](docs/gotchas.md) — the traps, in order of cost
 - [docs/releases.md](docs/releases.md) — cutting a release; read before pushing a
   tag, because there are two remotes and two version series and only one of each

@@ -10,5 +10,6 @@
         ShowUnitsAndBuildingsInFog,
         ShowGridLines,
         ShowTileCursor,
+        ShowReinforcementReach,
     }
 }

@@ -15,6 +15,7 @@ interesting part.
 | [game-rules.md](game-rules.md) | The Advance Wars rules this program models (HP, funds, fog, powers, repair) and the ones it doesn't |
 | [data-files.md](data-files.md) | `Units.json`, `Tiles.json`, `Buildings.json`, `COs.json`, `Countries.json`, terrain caching |
 | [damage.md](damage.md) | The damage formula and its charts — the one rule this program computes rather than reads |
+| [reinforcement-reach.md](reinforcement-reach.md) | The territory overlay: multi-turn movement search, what it measures and what it deliberately does not |
 | [gotchas.md](gotchas.md) | Non-obvious traps, ranked by how much time they cost |
 | [releases.md](releases.md) | Cutting a release: which repository and which version series, the path from branch to tag, what each platform ships, and what the updater needs |
 

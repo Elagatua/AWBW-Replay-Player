@@ -81,6 +81,10 @@ namespace AWBWApp.Game.UI.Toolbar
                         {
                             Items = new[] { new ColourPickerMenuItem(configManager.GetBindable<Colour4>(AWBWSetting.MapGridGridColour)) }
                         },
+                        //Just the switch. Everything it controls lives in the panel this turns on, in
+                        //the player list column, because changing the measured unit through three
+                        //levels of submenu was more friction than the setting is worth.
+                        new ToggleMenuItem("Show Reinforcement Reach", configManager.GetBindable<bool>(AWBWSetting.ReplayShowReinforcementReach)),
                     }
                 },
                 new MenuItem("Control Settings")
@@ -98,5 +102,6 @@ namespace AWBWApp.Game.UI.Toolbar
 
             Menu.Items = menuItems;
         }
+
     }
 }
