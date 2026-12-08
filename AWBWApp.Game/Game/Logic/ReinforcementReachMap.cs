@@ -26,6 +26,19 @@ namespace AWBWApp.Game.Game.Logic
         /// owner gets a whole turn to react first, and infinity means nobody else can reach it at all.
         /// </summary>
         public float Margin;
+
+        /// <summary>
+        /// How many of the owner's own moves this tile is from the nearest neutral tile, fractionally.
+        /// A neutral tile reads 0, one full move back from the front reads 1, and infinity means this
+        /// tile cannot reach a frontline at all — which on a map with no contested ground is every
+        /// tile.
+        /// </summary>
+        /// <remarks>
+        /// This is what the overlay's strength is drawn from, so it is a measure of how near the front
+        /// a tile is rather than of how safely it is held. <see cref="Margin"/> decides where the front
+        /// <em>is</em>; this decides how far away from it you are standing.
+        /// </remarks>
+        public float NeutralDistance;
     }
 
     /// <summary>

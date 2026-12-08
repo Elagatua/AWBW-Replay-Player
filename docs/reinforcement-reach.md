@@ -18,9 +18,14 @@ For a chosen reference unit (default Tank) and each player `p`:
 | `OwnerID` | the player whose production reaches this tile soonest |
 | `Arrival` | fractional turns for that player to arrive |
 | `Margin` | how much later the next soonest player arrives |
+| `NeutralDistance` | how many of the owner's own moves this tile is back from the front |
 
 `Margin` is where "safe" actually lives. 0 is a dead heat — a true frontline. 2 or
 more means the owner gets a whole turn to react before anyone else can be there.
+
+`Margin` decides where the front *is*; `NeutralDistance` says how far from it you
+are standing, and it is the one the overlay's strength is drawn from. See
+[Strength](#strength).
 
 ### Which units can be measured
 
@@ -116,11 +121,60 @@ has never scouted.
 grid of one drawable per tile bound to the generator's field, sitting above the
 building grid and below units.
 
-- **Tint** — the owner's country colour, alpha scaled by `Margin` from 0.14 at a dead
-  heat to 0.45 at two clear turns.
-- **Seam outline** — a 1px border on tiles with a margin of 0.5 or less. The seam is
-  the only part of the field either side can still argue over, so it is the part
-  worth drawing a line around.
+- **Tint** — the owner's country colour, alpha from `NeutralDistance`. See
+  [Strength](#strength).
+- **Seam outline** — a 1px border on tiles with a margin of
+  `ReinforcementReachGenerator.NEUTRAL_MARGIN` (0.5) or less. The seam is the only
+  part of the field either side can still argue over, so it is the part worth drawing
+  a line around.
+
+### Strength
+
+Alpha is **distance back from the front**, in whole moves of the unit being measured.
+The contested ground is the most transparent thing on the map and territory thickens
+behind it, each move back closing `falloff_per_move` of the distance that is left:
+
+| Moves back | Alpha | Gained over the last band |
+|---|---|---|
+| 0 — the front | 0.3 | |
+| 1 | 0.525 | 0.225 |
+| 2 | 0.638 | 0.113 |
+| 3 | 0.694 | 0.056 |
+| 4 | 0.722 | 0.028 |
+| ∞ | 0.75 | |
+
+Only the first two moves off the line are really being read, and they take 0.338 of
+the 0.45 between the floor and full strength. Everything from three moves back is
+within 0.06 of settled.
+
+Whole moves rather than a smooth ramp, because a move is what a player actually plans
+in. The bands say "two turns behind the line" at a glance, which a gradient carrying
+the same number does not.
+
+**Closing on full strength rather than climbing to it evenly** is the point of the
+table. The back of a player's territory is not what anyone reads the overlay for, so
+spending the contrast evenly spends most of it separating two rear areas that are both
+simply safe, and leaves too little to tell the first move off the line from the
+second. It also means the scale never runs out: there is no map so large that
+everything beyond some distance flattens, and none so small that the whole board lands
+in one band.
+
+`NeutralDistance` is measured after every player has been searched, because neutral
+ground is defined by the comparison between them. Every tile whose margin is within
+`NEUTRAL_MARGIN` seeds one further search per player, and a tile takes its answer from
+its own owner's. That is what makes the unit the ruler: four mountains back from the
+line is further than four plains, and a slower CO measures a longer way home.
+
+A map with no neutral ground — one surviving player, or two sealed apart — has no
+front to measure from, so every tile keeps an infinite distance and is drawn as
+settled rather than as one long frontline.
+
+> Strength was originally `Margin` itself, scaled from 0.14 at a dead heat to 0.45 at
+> two clear turns. That answered "how safely is this held", which sounds like the same
+> question and is not: it saturates a couple of tiles either side of the line and then
+> says nothing, and it cannot tell four plains from four mountains, because margin
+> grows with the *difference* between two arrivals rather than with the ground between
+> you and the line.
 
 When a map is first shown it is held back until `animateStart`'s fly-in has
 finished, then faded in over 150ms — otherwise it sits at full strength over tiles
