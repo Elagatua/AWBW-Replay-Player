@@ -208,8 +208,30 @@ to per-team building knowledge (`BuildingKnowledge` in setup,
 `DrawableBuilding.TeamToTile` at playback) — i.e. which country's version of a
 property a given team believes is there.
 
-A non-empty JSON **array** for `discovered` throws (`Non-Empty Array for
-Discovery`); empty array and `null` are both accepted as "nothing".
+`discovered` is player-keyed, like the payloads above, but is **not** read through
+`GetPlayerSpecificDataFromJObject`: every key is walked and the discoveries are
+kept per player id.
+
+"Nothing was discovered" arrives in three forms, at **either** level — the
+collection or one player's entry inside it:
+
+```json
+"discovered": []
+"discovered": {"4239089": null}
+"discovered": {"4239089": []}
+```
+
+The empty array is PHP's doing: `json_encode` writes an empty associative array
+as `[]` rather than `{}`, so an empty collection and an empty entry are
+indistinguishable from an empty list. All three are accepted as nothing. A
+**populated** array at either level still throws (`Non-Empty Array for
+Discovery`) — that is a shape the parser has never seen, not a representation of
+emptiness.
+
+Which of `null` and `[]` AWBW sends is not a property of the event. Game 1770253
+sends `null` throughout days 1–14 and `[]` from day 15 on, so the choice tracks
+when the turn was played rather than what happened in it — a long game outlives
+changes on AWBW's side, and both forms can appear in one replay.
 
 ## CO power meters
 
