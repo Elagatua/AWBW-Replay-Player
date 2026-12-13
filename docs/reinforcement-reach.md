@@ -121,8 +121,8 @@ has never scouted.
 grid of one drawable per tile bound to the generator's field, sitting above the
 building grid and below units.
 
-- **Tint** — the owner's country colour, alpha from `NeutralDistance`. See
-  [Strength](#strength).
+- **Tint** — the owner's colour, alpha from `NeutralDistance`. Not the faction colour
+  itself: see [Colour](#colour). For the alpha, see [Strength](#strength).
 - **Seam outline** — a 1px border on tiles with a margin of
   `ReinforcementReachGenerator.NEUTRAL_MARGIN` (0.5) or less. The seam is the only
   part of the field either side can still argue over, so it is the part worth drawing
@@ -191,6 +191,93 @@ which a country change does not touch.
 > it is dead code — nothing constructs it. Fog is actually drawn through per-tile
 > `FogOfWarActive` bindables on `DrawableTile`. The reach overlay is a real container,
 > so it is the live example of the pattern.
+### Colour
+
+The overlay does **not** draw territory in the faction colour. It draws it in an
+evened-out colour derived from the faction colour by
+[`ReinforcementReachPalette`](../AWBWApp.Game/Game/Logic/ReinforcementReachPalette.cs).
+Everything else on screen — unit sprites, the player list — still shows the real one.
+
+Taken at face value the faction colours are not usable as a territory wash. Measured
+as the overlay actually draws them — blended over the game's own terrain tiles and
+compared in Oklab — Orange Star moves a tile **3.8 times** as far as Grey Sky does.
+Three things cause that:
+
+- **The palette's own spread.** Chroma runs from 0.307 at Purple Lightning down to
+  exactly 0.000 at Grey Sky. Orange Star's `#f00009` — which is red, not orange, in
+  AWBW's own data — sits *precisely* on the edge of what sRGB can show at its hue.
+  There is no headroom above it, so evening the overlay out can only ever mean raising
+  the other nineteen.
+- **The terrain.** The map is green, blue and brown, so Green Earth, Blue Moon and
+  Teal Galaxy are camouflaged against the ground they are drawn on while red and
+  magenta have no competitor anywhere in it. No palette can fix that, which is why the
+  spread narrows rather than closes.
+- **Fog**, which is the one that catches you out. See below.
+
+### Fog is half the problem
+
+A fogged tile is multiplied by `DrawableTile.FOG_COLOUR`, `rgb(150,150,150)` — and
+osu!framework multiplies colours in **linear** space, so that is a factor of **0.305,
+not 0.588**. Mean terrain lightness falls from 0.73 to 0.49.
+
+That turns the obvious fix inside out. A colour picked to stand out against clear
+ground by being *darker* than it lands on top of fogged ground instead and disappears.
+Worse, the two conditions want opposite things: Silver Claw and Azure Asteroid score
+**better** fogged than clear, because they are light and fogged ground is dark, while
+Noir Eclipse, Grey Sky and Cobalt Ice are the reverse. So there is no single lightness
+that serves the whole palette, and every country is judged on **whichever of the two
+conditions it does worse in**.
+
+> This was learned the hard way. The first version put every country at a common
+> lightness of 0.45, chosen by measuring against clear terrain only. It looked
+> reasonable in the clear and turned to mud under fog, because 0.45 is almost exactly
+> where fogged ground sits. Measuring one condition and shipping for two is the whole
+> of that mistake.
+
+### What the derivation does
+
+Keep each country's **hue**, which is what carries its identity. Draw it at the
+lightness where that hue is **most colourful** in sRGB — its cusp, from
+`OklabHelper.CuspLightness` — but **never darker than the country already is**. Then
+take **chroma** to whatever that lightness and hue allow.
+
+The cusps are nowhere near each other, and that is the point: yellow peaks around 0.93
+where it is nearly white, blue down at 0.46 where it is nearly navy. Drawing every hue
+at one lightness is what leaves half of them dim.
+
+Measured worst-case across fog and clear, the spread comes in from **3.82x to about
+2x** and the floor **doubles**. Nineteen of the twenty countries gain — Noir Eclipse
+most, at +0.083, then Black Hole, Cobalt Ice, Acid Rain and Red Fire, all of which
+roughly double. Blue Moon and Purple Lightning move by less than a thousandth, because
+they were already sitting at their own cusp and there was never anything to take from
+them.
+
+> Nothing is ever drawn darker than its faction colour. That is not an aesthetic
+> preference but a consequence of fog: the countries this exists to rescue are the dark
+> ones, so moving anybody downwards would defeat it.
+
+### The three that have no hue
+
+Grey Sky is chroma 0.000, Noir Eclipse 0.018 and Jade Sun 0.037. At that distance from
+grey the hue angle is rounding noise, so there is nothing to amplify — amplifying it
+would pick a colour at random. A near-neutral tint can only ever *darken* a tile, and
+the eye reads that as shading rather than as territory, which is why Grey Sky looks
+invisible on the map even though it measures mid-table.
+
+Each is handed a hue, chosen to suit the name and to fall in a gap the rest of the
+palette leaves open. Having no hue, they have no lightness worth keeping either, so
+they simply take their new hue's cusp rather than being floored at their own:
+
+| Country | Hue | Drawn as | Was |
+|---|---|---|---|
+| Grey Sky | 230° | `#00c2ff`, a steel blue | `#5d5d5d` |
+| Jade Sun | 163° | `#00ffb4`, the blue-green jade actually is | `#85927b` |
+| Noir Eclipse | 355° | `#fe0098`, a deep crimson | `#574a4a` |
+
+Everything else in the palette is chroma 0.07 or above, so nothing sits near the 0.04
+line that separates the two cases. A near-neutral country added later with no hue named
+for it is left alone rather than given one at random.
+
 
 ## Settings
 
@@ -346,3 +433,11 @@ tile out of six a turn and every figure can be worked out by hand.
 Note that assertions read the *owner's* numbers, not a particular player's. On that
 map every tile of the bases' own row is within one turn of one end or the other, so
 the spill into a second turn has to be looked for off that row.
+
+[`TestReinforcementReachPalette`](../AWBWApp.Game.Tests/TestReinforcementReachPalette.cs)
+covers [Colour](#colour) — the Oklab conversions underneath it, and the palette itself.
+It runs against the shipped `Countries.json` rather than against colours written out in
+the test, so a country added or recoloured later is held to the same invariants instead
+of quietly falling outside them: one shared lightness, hue preserved wherever there was
+one, chroma at the edge of what each hue allows, no two countries landing on the same
+wash, and the spread narrowing from the floor up.
