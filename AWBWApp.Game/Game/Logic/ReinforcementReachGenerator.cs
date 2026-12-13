@@ -33,6 +33,25 @@ namespace AWBWApp.Game.Game.Logic
         /// </summary>
         public const float NEUTRAL_MARGIN = 0.5f;
 
+        /// <summary>
+        /// Whether <paramref name="margin"/> is close enough to a dead heat to count as neutral ground.
+        /// </summary>
+        /// <remarks>
+        /// Compared with a tolerance rather than outright, because an exact tie is a thing that really
+        /// happens and single precision does not always say so. An arrival is <c>turns - 1 + spent /
+        /// range</c>, so two players half a turn apart — one tank move of 6 reaching a tile with 1 point
+        /// spent against 4 — have a true margin of exactly 0.5, and the subtraction lands on 0.5000001.
+        /// A plain <c>&lt;=</c> then reads that tile as settled, when it is the most contested kind of
+        /// ground there is.
+        /// <para>
+        /// The tolerance cannot swallow a real distinction. A margin is a difference of two arrivals,
+        /// so it moves in steps of a whole move's fraction — at least a ninth of a turn for the fastest
+        /// thing on the board, and a sixth for a tank. Anything genuinely past the threshold is past it
+        /// by a hundred times this.
+        /// </para>
+        /// </remarks>
+        public static bool IsNeutralMargin(float margin) => margin <= NEUTRAL_MARGIN + 1e-4f;
+
         public readonly Bindable<ReinforcementReachTile[,]> Reach = new Bindable<ReinforcementReachTile[,]>();
 
         private readonly GameMap map;
@@ -150,7 +169,7 @@ namespace AWBWApp.Game.Game.Logic
             {
                 for (int y = 0; y < size.Y; y++)
                 {
-                    if (tiles[x, y].OwnerID.HasValue && tiles[x, y].Margin <= NEUTRAL_MARGIN)
+                    if (tiles[x, y].OwnerID.HasValue && IsNeutralMargin(tiles[x, y].Margin))
                         seeds.Add(new ReachSeed(new Vector2I(x, y), 0));
                 }
             }
