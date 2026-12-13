@@ -1642,6 +1642,15 @@ namespace AWBWApp.Game.Game.Logic
             return getPlayerIDFromCountryID(building.ShownBuildingTile.CountryID);
         }
 
+        /// <summary>
+        /// The colours the reinforcement reach overlay draws each player's territory in.
+        /// </summary>
+        /// <remarks>
+        /// Not the faction colours themselves. Taken at face value those are wildly uneven as a
+        /// territory wash — see <see cref="ReinforcementReachPalette"/> for how far apart and why —
+        /// so the overlay uses an evened out set derived from them. Everything else on screen still
+        /// shows the real colour.
+        /// </remarks>
         private Dictionary<long, Color4> getPlayerColours()
         {
             var colours = new Dictionary<long, Color4>();
@@ -1655,7 +1664,7 @@ namespace AWBWApp.Game.Game.Logic
                 if (country == null)
                     continue;
 
-                colours[player.Key] = Color4Extensions.FromHex(country.Colours["playerList"]);
+                colours[player.Key] = ReinforcementReachPalette.GetColour(country);
             }
 
             return colours;
