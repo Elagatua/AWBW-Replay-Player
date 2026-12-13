@@ -23,7 +23,9 @@ For a chosen reference unit (default Tank) and each player `p`:
 `Margin` is where "safe" actually lives. 0 is a dead heat — a true frontline. 2 or
 more means the owner gets a whole turn to react before anyone else can be there.
 
-`Margin` decides where the front *is*; `NeutralDistance` says how far from it you
+`Margin` decides where the front *is* — a tile within `NEUTRAL_MARGIN` is contested,
+drawn as nobody's and left bare, with [the frontline](#the-frontline) running around
+the band rather than through it. `NeutralDistance` says how far from that front you
 are standing, and it is the one the overlay's strength is drawn from. See
 [Strength](#strength).
 
@@ -121,12 +123,112 @@ has never scouted.
 grid of one drawable per tile bound to the generator's field, sitting above the
 building grid and below units.
 
+Each tile draws three things, in this order:
+
+- **Scrim** — a flat grey at `scrim_alpha` (0.35), under everything else and shown on
+  every tile regardless of ownership. See [The scrim](#the-scrim).
 - **Tint** — the owner's colour, alpha from `NeutralDistance`. Not the faction colour
   itself: see [Colour](#colour). For the alpha, see [Strength](#strength).
-- **Seam outline** — a 1px border on tiles with a margin of
-  `ReinforcementReachGenerator.NEUTRAL_MARGIN` (0.5) or less. The seam is the only
-  part of the field either side can still argue over, so it is the part worth drawing
-  a line around.
+- **Frontline** — a 2px opaque edge in the owner's own colour, drawn only on the sides
+  where that owner gives way. See [The frontline](#the-frontline).
+
+### The frontline
+
+A tile whose margin is `ReinforcementReachGenerator.NEUTRAL_MARGIN` (0.5) or less is
+**contested**, and `shownOwner` reports it as nobody's. Test it through
+`IsNeutralMargin`, never with a bare `<=` — see [Ties](#ties). Contested ground is
+left completely bare — no tint — and the line is drawn *around* that band rather than
+through it.
+
+An edge is drawn on a side when the neighbour across it has a different shown owner.
+Off the edge of the field counts as the same owner, so the map's own border is never
+mistaken for a front.
+
+The line takes the owner's colour rather than white, because it belongs to one player
+and not to the gap. Each side of a no man's land therefore gets its own contour and
+you can read which way a stretch of line faces off the line itself, where a single
+white edging made the two sides look like one shared wall. It is drawn opaque, which
+also keeps it visible along the front, where the tint is at its faintest.
+
+> This replaced a 1px border on all four sides of every contested tile. Because the
+> contested band is usually several tiles wide, that drew a box around each of them and
+> a front came out as a field of loose squares rather than as a line. Drawing only the
+> sides that are genuinely a boundary leaves one continuous contour per player, and
+> shows the width of the no man's land between them as a side effect.
+
+The field still knows who is marginally ahead on contested ground. It is simply not
+worth saying, since the whole point of that band is that neither side holds it yet.
+
+#### Ties
+
+**Never compare a margin against `NEUTRAL_MARGIN` with a bare `<=`.** Use
+`ReinforcementReachGenerator.IsNeutralMargin`, which allows `1e-4`.
+
+An arrival is `turns - 1 + spent / range`, in single precision. Two players exactly
+half a turn apart — a tank reaching a tile with 1 movement point of its second turn
+spent against another with 4 — have a true margin of exactly 0.5, but the subtraction
+gives **0.500000119**. A bare `<=` then reads the most contested ground on the map as
+settled, and hands the tile to whoever happened to be a rounding error ahead.
+
+This is not a corner case. Half a turn apart is as close to the definition of a
+frontline as the measurement gets, and ties are common on symmetric maps.
+
+The tolerance cannot swallow a real gap. A margin is a difference of two arrivals, so
+it moves in steps of a whole move's fraction — a sixth of a turn for a tank, a ninth
+for the fastest thing on the board. Anything genuinely past the threshold is past it
+by a hundred times the tolerance. `TestReinforcementReachMargin` pins both ends.
+
+#### Pockets
+
+Nobody owns a tile the reference unit cannot stand on, so a pipe, a mountain range or
+a lake comes out of the search as a hole in the field. A hole is a boundary on every
+side, so without `absorbPockets` its neighbours draw a complete box around it — a
+scatter of little frames well behind the lines, pointing at ground neither player was
+ever going to fight over.
+
+`absorbPockets` flood-fills each connected run of ownerless tiles and counts the
+distinct players bordering it. **One** means it is not a boundary at all, because
+there is nobody on the far side, so the pocket is handed to that player. **Two or
+more** means it genuinely lies between them, and it stays bare. Off the edge of the
+map counts for nothing either way, so a bay in the corner of one player's ground is
+absorbed just as an inland lake is.
+
+An absorbed pocket takes the *lowest* `NeutralDistance` around its rim, so a lake
+behind the lines reads as settled while one wedged against the fighting does not
+suddenly read as safe ground.
+
+> This does tint ground the reference unit cannot actually reach, which is the one
+> place the overlay says something the search did not. It is the lesser of the two
+> errors: the tile is unmistakably inside that player's area, the terrain sprite under
+> the tint already says it is impassable, and the alternative is a field full of holes.
+
+### The scrim
+
+The terrain is not a blank page, and that is half the reason the overlay is hard to
+read. A translucent tint over green grass comes out as a mixture of the two: a blue
+wash reads teal over grass and slate over road.
+
+Measured over the game's own tiles, a faction's **hue swings by about 60°** depending
+on what it lands on — Blue Moon 63°, Silver Claw 77°, White Nova 101°. That is what
+makes two players hard to tell apart even when each is plainly visible on its own, and
+no choice of colours can fix it, because it is the terrain doing the mixing.
+
+Washing the terrain toward a flat neutral first cuts the swing to roughly 40°:
+
+| `scrim_alpha` | mean worst-case hue swing |
+|---|---|
+| 0 | 60.7° |
+| 0.25 | 48.6° |
+| 0.40 | 39.7° |
+
+> Note that this does **not** show up in the distance-from-terrain measure that
+> [Colour](#colour) is built on — by that metric a scrim is worth about nothing. The
+> two are asking different questions. One is "how far did the tile move", which a
+> scrim does not change; the other is "did it move somewhere that still reads as this
+> faction's colour", which is what a scrim is for.
+
+It is a compromise in one respect: a flat grey pulls fogged ground up as well as clear
+ground down, so fog is a little less obvious while the overlay is showing.
 
 ### Strength
 
@@ -191,6 +293,7 @@ which a country change does not touch.
 > it is dead code — nothing constructs it. Fog is actually drawn through per-tile
 > `FogOfWarActive` bindables on `DrawableTile`. The reach overlay is a real container,
 > so it is the live example of the pattern.
+
 ### Colour
 
 The overlay does **not** draw territory in the faction colour. It draws it in an
@@ -277,7 +380,6 @@ they simply take their new hue's cusp rather than being floored at their own:
 Everything else in the palette is chroma 0.07 or above, so nothing sits near the 0.04
 line that separates the two cases. A near-neutral country added later with no hue named
 for it is left alone rather than given one at random.
-
 
 ## Settings
 
@@ -433,6 +535,11 @@ tile out of six a turn and every figure can be worked out by hand.
 Note that assertions read the *owner's* numbers, not a particular player's. On that
 map every tile of the bases' own row is within one turn of one end or the other, so
 the spill into a second turn has to be looked for off that row.
+
+[`TestReinforcementReachMargin`](../AWBWApp.Game.Tests/TestReinforcementReachMargin.cs)
+covers [Ties](#ties): that an exact dead heat and an exact half turn both read as
+neutral, and that the tolerance which gets them there is nowhere near wide enough to
+swallow the next real margin up.
 
 [`TestReinforcementReachPalette`](../AWBWApp.Game.Tests/TestReinforcementReachPalette.cs)
 covers [Colour](#colour) — the Oklab conversions underneath it, and the palette itself.
