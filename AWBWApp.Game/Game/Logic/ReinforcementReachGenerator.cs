@@ -25,6 +25,14 @@ namespace AWBWApp.Game.Game.Logic
     /// </remarks>
     public class ReinforcementReachGenerator
     {
+        /// <summary>
+        /// Margin at or below which a tile counts as neutral ground — close enough to a dead heat that
+        /// both sides can still argue over it. It is both where the seam is outlined and where the
+        /// measurement of <see cref="ReinforcementReachTile.NeutralDistance"/> starts, which is why it
+        /// is defined once here rather than separately in the drawable.
+        /// </summary>
+        public const float NEUTRAL_MARGIN = 0.5f;
+
         public readonly Bindable<ReinforcementReachTile[,]> Reach = new Bindable<ReinforcementReachTile[,]>();
 
         private readonly GameMap map;
@@ -106,8 +114,71 @@ namespace AWBWApp.Game.Game.Logic
                 }
             }
 
+            addNeutralDistances(moveType, players, pipeSeamsAsPlains, tiles);
+
             Reach.Value = tiles;
             Reach.TriggerChange();
+        }
+
+        /// <summary>
+        /// Measures every tile's distance back to the nearest neutral ground, in the owner's own moves.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// This can only run once every player has been searched, because neutral ground is defined by
+        /// the comparison between them: it is where no one player is clearly ahead. So the frontline is
+        /// found first and then walked outwards from, rather than the other way round.
+        /// </para>
+        /// <para>
+        /// It is one search per player, seeded at every neutral tile at once, and a tile takes the
+        /// answer from its own owner's search. That is what makes the unit the ruler — a tile four
+        /// plains from the front is nearer to it than a tile four mountains from it, and a slower CO
+        /// measures a longer way back.
+        /// </para>
+        /// <para>
+        /// A map with no neutral ground at all — one surviving player, or two sealed away from each
+        /// other — has no front to measure from, so every tile keeps its infinity and the overlay reads
+        /// it as settled ground. Nothing is contested, so nothing is drawn as contested.
+        /// </para>
+        /// </remarks>
+        private void addNeutralDistances(MovementType moveType, IReadOnlyList<ReinforcementReachPlayer> players, bool pipeSeamsAsPlains, ReinforcementReachTile[,] tiles)
+        {
+            var size = map.MapSize;
+            var seeds = new List<ReachSeed>();
+
+            for (int x = 0; x < size.X; x++)
+            {
+                for (int y = 0; y < size.Y; y++)
+                {
+                    if (tiles[x, y].OwnerID.HasValue && tiles[x, y].Margin <= NEUTRAL_MARGIN)
+                        seeds.Add(new ReachSeed(new Vector2I(x, y), 0));
+                }
+            }
+
+            if (seeds.Count <= 0)
+                return;
+
+            var scores = new float[size.X, size.Y];
+            var turns = new int[size.X, size.Y];
+
+            foreach (var player in players)
+            {
+                if (player.MovementRange < 1 || player.Sources.Count <= 0)
+                    continue;
+
+                search(moveType, player.MovementRange, player.DayToDay, seeds, pipeSeamsAsPlains, scores, turns);
+
+                for (int x = 0; x < size.X; x++)
+                {
+                    for (int y = 0; y < size.Y; y++)
+                    {
+                        if (tiles[x, y].OwnerID != player.PlayerID)
+                            continue;
+
+                        tiles[x, y].NeutralDistance = scores[x, y];
+                    }
+                }
+            }
         }
 
         /// <summary>
@@ -260,6 +331,7 @@ namespace AWBWApp.Game.Game.Logic
                 {
                     tiles[x, y].Arrival = float.PositiveInfinity;
                     tiles[x, y].Margin = float.PositiveInfinity;
+                    tiles[x, y].NeutralDistance = float.PositiveInfinity;
                 }
             }
 

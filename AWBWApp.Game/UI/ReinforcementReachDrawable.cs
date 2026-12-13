@@ -86,7 +86,7 @@ namespace AWBWApp.Game.UI
                         continue;
                     }
 
-                    tiles[x, y].SetOwned(colour, reach.Margin);
+                    tiles[x, y].SetOwned(colour, reach.Margin, reach.NeutralDistance);
                 }
             }
         }
@@ -94,18 +94,30 @@ namespace AWBWApp.Game.UI
         public partial class ReachTile : Container
         {
             /// <summary>
-            /// A tile nobody else can reach within this much of the owner's own arrival is drawn at full
-            /// strength; one they arrive at the same moment is drawn at <see cref="min_alpha"/>.
+            /// How much of the remaining distance to <see cref="max_alpha"/> survives each further move
+            /// back from the front. At a half, the first move back closes half the gap, the second half
+            /// of what is left, and so on.
             /// </summary>
-            private const float safe_margin = 2f;
-
-            private const float min_alpha = 0.14f;
-            private const float max_alpha = 0.45f;
+            /// <remarks>
+            /// Lower puts more of the contrast in the first move or two; higher spreads it further back.
+            /// Because it converges rather than arriving, there is no distance at which the scale runs
+            /// out — a cramped map and a sprawling one are both drawn on the same ruler.
+            /// </remarks>
+            private const float falloff_per_move = 0.5f;
 
             /// <summary>
-            /// Margin at or below which a tile is a seam between two players and gets an outline.
+            /// What the frontline itself is drawn at. It is a floor rather than a vanishing point: the
+            /// contested ground is the part of the map being read, so it has to be plainly visible over
+            /// the terrain, not merely present.
             /// </summary>
-            private const float seam_margin = 0.5f;
+            private const float min_alpha = 0.3f;
+
+            /// <summary>
+            /// What settled territory is drawn at. High enough to read as solid colour rather than as a
+            /// wash over the terrain, which is the point: by the time a tile is this far back, what is
+            /// under it matters less than whose it is.
+            /// </summary>
+            private const float max_alpha = 0.75f;
 
             private readonly Box tint;
 
@@ -129,17 +141,43 @@ namespace AWBWApp.Game.UI
                 BorderThickness = 0;
             }
 
-            public void SetOwned(Color4 colour, float margin)
+            /// <summary>
+            /// Strength is distance back from the front, counted in whole moves of the unit being
+            /// measured. The frontline is the most transparent thing on the map and territory thickens
+            /// behind it.
+            /// </summary>
+            /// <remarks>
+            /// <para>
+            /// Whole moves rather than a smooth ramp, because a move is the thing a player actually
+            /// plans in: the bands say "this is two turns behind the line" at a glance, which a gradient
+            /// of the same information does not. A tile with no front to measure from reads as settled,
+            /// so a map nobody is contesting is drawn as one player's rather than as one long frontline.
+            /// </para>
+            /// <para>
+            /// The bands close on full strength rather than climbing to it evenly, because the back of
+            /// a player's territory is not what anyone is reading the overlay for. Spending the contrast
+            /// evenly spends most of it separating two rear areas that are both simply safe, and leaves
+            /// too little to tell the first move off the line from the second.
+            /// </para>
+            /// </remarks>
+            public void SetOwned(Color4 colour, float margin, float neutralDistance)
             {
-                var clamped = float.IsPositiveInfinity(margin) ? safe_margin : Math.Clamp(margin, 0, safe_margin);
-                var alpha = min_alpha + (max_alpha - min_alpha) * (clamped / safe_margin);
+                float alpha;
+
+                if (float.IsPositiveInfinity(neutralDistance))
+                    alpha = max_alpha;
+                else
+                {
+                    var moves = Math.Max(0, (int)neutralDistance);
+                    alpha = max_alpha - (max_alpha - min_alpha) * MathF.Pow(falloff_per_move, moves);
+                }
 
                 tint.Colour = colour;
                 tint.FadeTo(alpha, 150, Easing.OutQuint);
 
                 //The seam is where the two players arrive at nearly the same time. It is the one part of
                 //the field worth outlining, because it is the only part either side can still argue over.
-                BorderThickness = clamped <= seam_margin ? 1 : 0;
+                BorderThickness = margin <= ReinforcementReachGenerator.NEUTRAL_MARGIN ? 1 : 0;
             }
         }
     }

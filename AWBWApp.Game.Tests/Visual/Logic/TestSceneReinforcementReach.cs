@@ -109,6 +109,38 @@ namespace AWBWApp.Game.Tests.Visual.Logic
             });
         }
 
+        /// <summary>
+        /// The overlay's strength comes from this rather than from the margin, so it is worth pinning
+        /// to exact numbers: a tile reads how many of the measured unit's moves it is behind the front.
+        /// </summary>
+        [Test]
+        public void TestNeutralDistanceCountsMovesBackFromTheFront()
+        {
+            AddAssert("The middle is the front itself", () => approximately(neutralAt(map_width / 2), 0f));
+
+            //Neutral ground is everything within half a turn of a dead heat, which on this map is the
+            //three middle columns. A base is therefore five plains from the nearest of them, and a Tank
+            //spends five of its six points getting there.
+            AddAssert("A base is five sixths of a move back", () => approximately(neutralAt(0), 5f / 6f));
+            AddAssert("Two tiles out of the front costs a third of a move", () => approximately(neutralAt(3), 2f / 6f));
+
+            AddAssert("Falling back raises the count", () => neutralAt(0) > neutralAt(3) && neutralAt(3) > neutralAt(map_width / 2));
+        }
+
+        /// <summary>
+        /// With nobody to contest, there is no front to measure from, and the overlay reads the whole
+        /// map as settled rather than as one long frontline.
+        /// </summary>
+        [Test]
+        public void TestNoFrontLeavesNothingToMeasureFrom()
+        {
+            AddStep("Leave one player on the map", () => loadTwoBaseMap(secondBase: false));
+            AddUntilStep("Wait for the field", () => ownerAt(0).HasValue);
+
+            AddAssert("Its own base has no front", () => float.IsPositiveInfinity(neutralAt(0)));
+            AddAssert("Nor does the far side", () => float.IsPositiveInfinity(neutralAt(map_width - 1)));
+        }
+
         [Test]
         public void TestPipeSeamsCanBeTreatedAsPlains()
         {
@@ -202,6 +234,8 @@ namespace AWBWApp.Game.Tests.Visual.Logic
         private float arrivalAt(int x, int y = base_row) => tileAt(x, y).Arrival;
 
         private float marginAt(int x) => tileAt(x).Margin;
+
+        private float neutralAt(int x) => tileAt(x).NeutralDistance;
 
         private static bool approximately(float actual, float expected) => System.Math.Abs(actual - expected) < 0.001f;
 
