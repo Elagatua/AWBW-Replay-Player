@@ -86,6 +86,11 @@ namespace AWBWApp.Game.Game.Logic
         private int currentActionIndex;
 
         /// <summary>
+        /// The index of the last action performed in the current turn, or -1 at the turn's start.
+        /// </summary>
+        public int CurrentActionIndex => currentActionIndex;
+
+        /// <summary>
         /// Per turn, the first and last action index at which each unit's hit points changed.
         /// Built during <see cref="setupActions"/> and used to work out whether a unit's exact
         /// (fractional) hit points are knowable at a given point in the replay.
@@ -537,9 +542,15 @@ namespace AWBWApp.Game.Game.Logic
                     }
                 }
 
+                //Registered ahead of the try, so that a turn which fails to set up still keeps its slot.
+                var economy = new TurnEconomy { PlayerID = nextTurn.ActivePlayerID, Day = nextTurn.Day };
+                Stats.RegisterTurnEconomy(economy);
+                setupContext.CurrentTurnEconomy = economy;
+
                 try
                 {
                     setupContext.SetupForTurn(nextTurn, i);
+                    economy.StartingIncome = setupContext.PropertyValuesForPlayers[nextTurn.ActivePlayerID];
 
                     var changesThisTurn = hitPointChangesPerTurn[i];
 

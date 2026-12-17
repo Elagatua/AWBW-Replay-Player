@@ -29,6 +29,12 @@ namespace AWBWApp.Game.Game.Logic
         public Dictionary<long, int> PowerValuesForPlayers = new Dictionary<long, int>();
 
         public TurnData CurrentTurn;
+
+        /// <summary>
+        /// The economy record for the turn being set up. Actions that buy units add to it.
+        /// </summary>
+        public TurnEconomy CurrentTurnEconomy;
+
         public int CurrentTurnIndex;
         public int CurrentActionIndex;
         public int CurrentDay;
