@@ -250,6 +250,7 @@ namespace AWBWApp.Game.UI.Replay
                         playerList: this,
                         info: player.Value,
                         openPlayerStats: x => controller.Stats.ShowStatsForPlayer(controller.Players, x),
+                        openPlayerEconomy: x => controller.Stats.ShowEconomyForPlayer(controller.Players, x, controller.CurrentTurnIndex.Value, controller.CurrentActionIndex),
                         usePercentagePowers: usePercentagePowers,
                         getUnits: x => controller.Map.GetDrawableUnitsFromPlayer(x).ToList(),
                         ShowClock: controller.ShowClock);

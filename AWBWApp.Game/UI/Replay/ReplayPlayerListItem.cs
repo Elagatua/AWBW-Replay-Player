@@ -70,6 +70,7 @@ namespace AWBWApp.Game.UI.Replay
         private Bindable<FaceDirection> faceDirection;
         private Bindable<object> countryBindable;
         private Action<long> openPlayerStats;
+        private Action<long> openPlayerEconomy;
         private Func<long, List<DrawableUnit>> getUnits;
 
         private bool usePercentagePowers;
@@ -77,7 +78,7 @@ namespace AWBWApp.Game.UI.Replay
         private ReplayPlayerList playerList;
         // private List<DrawableUnit> tooltipContent; // TODO: unused?
 
-        public ReplayPlayerListItem(ReplayPlayerList playerList, PlayerInfo info, Action<long> openPlayerStats, bool usePercentagePowers, Func<long, List<DrawableUnit>> getUnits, IBindable<bool> ShowClock)
+        public ReplayPlayerListItem(ReplayPlayerList playerList, PlayerInfo info, Action<long> openPlayerStats, Action<long> openPlayerEconomy, bool usePercentagePowers, Func<long, List<DrawableUnit>> getUnits, IBindable<bool> ShowClock)
         {
             playerInfo = info;
             PlayerID = info.ID;
@@ -87,6 +88,7 @@ namespace AWBWApp.Game.UI.Replay
             unitPriceMultiplier = info.ActiveCO.Value.CO.DayToDayPower.UnitPriceMultiplier;
 
             this.openPlayerStats = openPlayerStats;
+            this.openPlayerEconomy = openPlayerEconomy;
             this.usePercentagePowers = usePercentagePowers;
             this.playerList = playerList;
             this.getUnits = getUnits;
@@ -607,7 +609,8 @@ namespace AWBWApp.Game.UI.Replay
 
             var items = new List<MenuItem>()
             {
-                new MenuItem("Open Stats", () => openPlayerStats?.Invoke(PlayerID)),
+                new MenuItem("Open Combat Stats", () => openPlayerStats?.Invoke(PlayerID)),
+                new MenuItem("Open Economy Stats", () => openPlayerEconomy?.Invoke(PlayerID)),
                 new EnumMenuItem<FaceDirection>("Unit Face Direction", faceDirection),
                 countryMenuItem
             };

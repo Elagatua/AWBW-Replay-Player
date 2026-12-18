@@ -86,6 +86,11 @@ namespace AWBWApp.Game.Game.Logic
         private int currentActionIndex;
 
         /// <summary>
+        /// The index of the last action performed in the current turn, or -1 at the turn's start.
+        /// </summary>
+        public int CurrentActionIndex => currentActionIndex;
+
+        /// <summary>
         /// Per turn, the first and last action index at which each unit's hit points changed.
         /// Built during <see cref="setupActions"/> and used to work out whether a unit's exact
         /// (fractional) hit points are knowable at a given point in the replay.
@@ -575,6 +580,17 @@ namespace AWBWApp.Game.Game.Logic
             //Check to see if the replay properly ends, but only on versions that have actions.
             if (replayData.ReplayInfo.ReplayVersion >= 2)
                 setupContext.AddGameOverAction();
+
+            //The economy window is a side panel: if it can't be worked out, the replay should still play.
+            try
+            {
+                Stats.TurnEconomies = ReplayEconomy.FromReplay(replayData, buildingStorage, COStorage);
+            }
+            catch (Exception e)
+            {
+                Logger.Error(e, "Failed to work out the replay's economy.");
+                Stats.TurnEconomies = new List<TurnEconomy>();
+            }
         }
 
         /// <summary>

@@ -24,9 +24,11 @@ using osuTK.Graphics;
 
 namespace AWBWApp.Game.UI.Replay
 {
-    public partial class StatsPopup : TooltipContainer, IHasContextMenu
+    public partial class StatsPopup : TooltipContainer, IHasContextMenu, IPlayerStatsWindow
     {
-        public long PlayerID;
+        public long PlayerID { get; }
+
+        public bool IsClosing { get; private set; }
 
         private StatScrollContainer scrollContainer;
         private DayToDayStatGraph statGraph;
@@ -152,6 +154,7 @@ namespace AWBWApp.Game.UI.Replay
 
         public void Close()
         {
+            IsClosing = true;
             scrollContainer.ScrollbarVisible = false;
             scrollContainer.ScrollbarOverlapsContent = true;
             this.FadeOut(300, Easing.OutQuint);

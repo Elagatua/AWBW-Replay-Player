@@ -18,7 +18,13 @@ namespace AWBWApp.Game.UI.Replay
 
         public List<Dictionary<long, PlayerStatsReadout>> RegisteredReadouts = new List<Dictionary<long, PlayerStatsReadout>>();
 
-        private FillFlowContainer<StatsPopup> fillFlowContainer;
+        /// <summary>
+        /// One entry per turn, indexed by turn index: whose turn it was, the property income they started it with, and what they bought.
+        /// Set when a replay loads and never changed by playback.
+        /// </summary>
+        public List<TurnEconomy> TurnEconomies = new List<TurnEconomy>();
+
+        private FillFlowContainer<Drawable> fillFlowContainer;
         private DayToDayStatGraph statGraph;
         private int turn;
 
@@ -32,7 +38,7 @@ namespace AWBWApp.Game.UI.Replay
                     Origin = Anchor.Centre,
                     Alpha = 0
                 },
-                fillFlowContainer = new FillFlowContainer<StatsPopup>()
+                fillFlowContainer = new FillFlowContainer<Drawable>()
                 {
                     Direction = FillDirection.Horizontal,
                     Anchor = Anchor.Centre,
@@ -70,52 +76,94 @@ namespace AWBWApp.Game.UI.Replay
         {
             CurrentTurnStatsReadout.Clear();
             RegisteredReadouts.Clear();
+            TurnEconomies.Clear();
         }
 
-        public void ShowStatsForPlayer(Dictionary<long, PlayerInfo> players, long playerID)
+        public void ShowStatsForPlayer(Dictionary<long, PlayerInfo> players, long playerID) => addWindow(playerID, new StatsPopup(this, players, playerID, turn, (p1, p2) => ComparePlayers(players, p1, p2)));
+
+        /// <summary>
+        /// Opens the economy window for a player, covering every turn up to and including the action the replay is showing.
+        /// In one on one games it also measures the player's income against their opponent's.
+        /// </summary>
+        public void ShowEconomyForPlayer(Dictionary<long, PlayerInfo> players, long playerID, int turnIndex, int actionIndex)
         {
-            var childCount = fillFlowContainer.Children.Count;
+            var player = players[playerID];
+            var days = ReplayEconomy.ForPlayer(TurnEconomies, playerID, turnIndex, actionIndex);
 
-            foreach (var popup in fillFlowContainer.Children)
+            EconomyStatsPopup popup;
+
+            if (players.Count == 2)
             {
-                if (popup.PlayerID != playerID)
-                    continue;
+                var opponent = players.Values.Single(x => x.ID != playerID);
+                var opponentDays = ReplayEconomy.ForPlayer(TurnEconomies, opponent.ID, turnIndex, actionIndex);
+                popup = new EconomyStatsPopup(player, days, opponentDays, ReplayEconomy.GetTiming(player.RoundOrder, opponent.RoundOrder));
+            }
+            else
+                popup = new EconomyStatsPopup(player, days);
 
-                childCount -= 1;
-                popup.Close();
+            addWindow(playerID, popup);
+        }
+
+        /// <summary>
+        /// Replaces any window of the same kind already open for this player, and keeps at most two windows open.
+        /// </summary>
+        private void addWindow<T>(long playerID, T window)
+            where T : Drawable, IPlayerStatsWindow
+        {
+            var open = fillFlowContainer.Children.OfType<IPlayerStatsWindow>().Where(x => !x.IsClosing).ToList();
+
+            foreach (var existing in open.Where(x => x is T && x.PlayerID == playerID).ToList())
+            {
+                existing.Close();
+                open.Remove(existing);
             }
 
-            for (int i = childCount - 2; i >= 0; i--)
-                fillFlowContainer.Children[i].Close();
+            for (int i = open.Count - 2; i >= 0; i--)
+                open[i].Close();
 
-            fillFlowContainer.Add(new StatsPopup(this, players, playerID, turn, (p1, p2) => ComparePlayers(players, p1, p2)));
+            fillFlowContainer.Add(window);
         }
 
         public void ComparePlayers(Dictionary<long, PlayerInfo> players, long player1, long player2)
         {
-            foreach (var popup in fillFlowContainer.Children)
+            foreach (var window in fillFlowContainer.Children.OfType<IPlayerStatsWindow>())
             {
-                if (popup.PlayerID == player1 || popup.PlayerID == player2)
+                if (window is StatsPopup && (window.PlayerID == player1 || window.PlayerID == player2))
                     continue;
 
-                popup.Close();
+                window.Close();
             }
 
-            if (!fillFlowContainer.Children.Any(x => x.PlayerID == player1))
+            var popups = fillFlowContainer.Children.OfType<StatsPopup>().Where(x => !x.IsClosing).ToList();
+
+            if (!popups.Any(x => x.PlayerID == player1))
                 fillFlowContainer.Add(new StatsPopup(this, players, player1, turn, (p1, p2) => ComparePlayers(players, p1, p2)));
 
-            if (!fillFlowContainer.Children.Any(x => x.PlayerID == player2))
+            if (!popups.Any(x => x.PlayerID == player2))
                 fillFlowContainer.Add(new StatsPopup(this, players, player2, turn, (p1, p2) => ComparePlayers(players, p1, p2)));
         }
 
         public void CloseAllStats()
         {
-            foreach (var popup in fillFlowContainer.Children)
-                popup.Close();
+            foreach (var window in fillFlowContainer.Children.OfType<IPlayerStatsWindow>())
+                window.Close();
 
             statGraph.Hide();
         }
     }
+
+    /// <summary>
+    /// A stats window opened for one player from the player list.
+    /// </summary>
+    public interface IPlayerStatsWindow
+    {
+        long PlayerID { get; }
+
+        bool IsClosing { get; }
+
+        void Close();
+    }
+
 
     public class PlayerStatsReadout
     {
