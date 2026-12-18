@@ -4,6 +4,7 @@ using AWBWApp.Game.UI.Components;
 using AWBWApp.Game.UI.Interrupts;
 using AWBWApp.Game.UI.Replay;
 using AWBWApp.Game.UI.Select;
+using AWBWApp.Game.UI.Tools;
 using osu.Framework.Allocation;
 using osu.Framework.Extensions.Color4Extensions;
 using osu.Framework.Graphics;
@@ -71,15 +72,20 @@ namespace AWBWApp.Game.UI
                     Width = 400,
                     Children = new Drawable[]
                     {
-                        new MainMenuButton(false)
+                        new MenuButton
                         {
                             Text = "Select A Replay",
                             Action = GoToReplaySelect
                         },
-                        new MainMenuButton(false)
+                        new MenuButton
                         {
                             Text = "Import A Replay",
                             Action = openGetNewReplayInterrupt
+                        },
+                        new MenuButton
+                        {
+                            Text = "Tools",
+                            Action = () => ScheduleAfterChildren(() => this.Push(new ToolsScreen()))
                         }
                     }
                 },
@@ -87,7 +93,7 @@ namespace AWBWApp.Game.UI
 
             if (host.CanExit)
             {
-                buttonsContainer.Add(new MainMenuButton(true)
+                buttonsContainer.Add(new MenuButton(true)
                 {
                     Text = "Exit",
                     Action = () => this.Exit()
@@ -182,28 +188,6 @@ namespace AWBWApp.Game.UI
         }
 
         public void GoToReplaySelect() => ScheduleAfterChildren(() => this.Push(consumeReplaySelect()));
-        private partial class MainMenuButton : BasicButton
-        {
-            public MainMenuButton(bool exit)
-            {
-                Anchor = Anchor.TopCentre;
-                Origin = Anchor.TopCentre;
-
-                RelativeSizeAxes = Axes.X;
-                Size = new Vector2(1, 40);
-
-                BackgroundColour = exit ? new Color4(140, 42, 42, 255) : new Color4(42, 91, 139, 255);
-                HoverColour = BackgroundColour.Lighten(0.1f);
-
-                SpriteText.Colour = Color4.White;
-                Text = "Select A Replay";
-
-                Masking = true;
-                CornerRadius = 5;
-                BorderColour = Color4.Black;
-                BorderThickness = 3;
-            }
-        }
 
         private partial class AWBWLogo : Container
         {

@@ -542,15 +542,9 @@ namespace AWBWApp.Game.Game.Logic
                     }
                 }
 
-                //Registered ahead of the try, so that a turn which fails to set up still keeps its slot.
-                var economy = new TurnEconomy { PlayerID = nextTurn.ActivePlayerID, Day = nextTurn.Day };
-                Stats.RegisterTurnEconomy(economy);
-                setupContext.CurrentTurnEconomy = economy;
-
                 try
                 {
                     setupContext.SetupForTurn(nextTurn, i);
-                    economy.StartingIncome = setupContext.PropertyValuesForPlayers[nextTurn.ActivePlayerID];
 
                     var changesThisTurn = hitPointChangesPerTurn[i];
 
@@ -586,6 +580,17 @@ namespace AWBWApp.Game.Game.Logic
             //Check to see if the replay properly ends, but only on versions that have actions.
             if (replayData.ReplayInfo.ReplayVersion >= 2)
                 setupContext.AddGameOverAction();
+
+            //The economy window is a side panel: if it can't be worked out, the replay should still play.
+            try
+            {
+                Stats.TurnEconomies = ReplayEconomy.FromReplay(replayData, buildingStorage, COStorage);
+            }
+            catch (Exception e)
+            {
+                Logger.Error(e, "Failed to work out the replay's economy.");
+                Stats.TurnEconomies = new List<TurnEconomy>();
+            }
         }
 
         /// <summary>

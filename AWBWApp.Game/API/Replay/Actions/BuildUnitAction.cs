@@ -71,8 +71,6 @@ namespace AWBWApp.Game.API.Replay.Actions
 
             context.StatsReadouts[NewUnit.PlayerID!.Value].RegisterUnitStats(UnitStatType.BuildUnit | UnitStatType.UnitCountChanged, NewUnit.UnitName, NewUnit.PlayerID!.Value, unitValue);
             context.StatsReadouts[NewUnit.PlayerID!.Value].MoneySpentOnBuildingUnits += unitCost;
-            context.CurrentTurnEconomy?.Builds.Add((context.CurrentActionIndex, NewUnit.UnitName));
-
             if (Discovered != null)
                 context.RegisterDiscoveryAndSetUndo(Discovered);
         }

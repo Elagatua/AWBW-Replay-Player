@@ -24,7 +24,8 @@ namespace AWBWApp.Game.UI.Replay
 {
     /// <summary>
     /// A table of one player's economy, a row per turn they played: the units they bought, the property income they started
-    /// the turn with, and the running total of that income. Covers the replay up to the action being shown when it was opened.
+    /// the turn with, and the running total of that income. Given an opponent, it also shows how far ahead the player's
+    /// income is of theirs.
     /// </summary>
     public partial class EconomyStatsPopup : TooltipContainer, IPlayerStatsWindow
     {
@@ -41,11 +42,6 @@ namespace AWBWApp.Game.UI.Replay
         private const float lead_column_width = 95;
         private const float header_height = 40;
 
-        /// <summary>
-        /// The income lead is left blank for days up to and including this one.
-        /// </summary>
-        private const int lead_omitted_days = 3;
-
         private static readonly Color4 text_colour = new Color4(20, 20, 20, 255);
         private static readonly Color4 ahead_colour = new Color4(0, 115, 0, 255);
         private static readonly Color4 behind_colour = new Color4(170, 0, 0, 255);
@@ -55,14 +51,17 @@ namespace AWBWApp.Game.UI.Replay
 
         private readonly EconomyScrollContainer scrollContainer;
 
-        public EconomyStatsPopup(Dictionary<long, PlayerInfo> players, long playerID, IReadOnlyList<TurnEconomy> turnEconomies, int turnIndex, int actionIndex)
+        /// <param name="days">The player's rows, from <see cref="ReplayEconomy.ForPlayer"/>.</param>
+        /// <param name="opponentDays">The rows of the player to measure the income lead against. Without them there is no lead column.</param>
+        /// <param name="timing">When the opponent is paid relative to the player, which decides what their lead is measured against.</param>
+        /// <param name="closeable">Whether the window has a close button.</param>
+        public EconomyStatsPopup(PlayerInfo player, IReadOnlyList<PlayerEconomyDay> days, IReadOnlyList<PlayerEconomyDay> opponentDays = null,
+                                 OpponentTiming timing = OpponentTiming.After, bool closeable = true)
         {
-            PlayerID = playerID;
-            var player = players[playerID];
+            PlayerID = player.ID;
 
-            //The income lead needs a single opponent to measure against, so it only exists in one on one games.
-            long? opponentID = players.Count == 2 ? players.Keys.Single(x => x != playerID) : null;
-            var showLead = opponentID.HasValue;
+            var showLead = opponentDays != null;
+            var opponentTotals = showLead ? ReplayEconomy.TotalsByDay(opponentDays) : null;
 
             AutoSizeAxes = Axes.Y;
             Width = day_column_width + units_column_width + income_column_width + total_column_width + (showLead ? lead_column_width : 0);
@@ -83,38 +82,16 @@ namespace AWBWApp.Game.UI.Replay
                 Spacing = new Vector2(0, 2)
             };
 
-            long totalIncome = 0;
-            var rowIndex = 0;
-
-            for (int i = 0; i <= turnIndex && i < turnEconomies.Count; i++)
+            for (int i = 0; i < days.Count; i++)
             {
-                var economy = turnEconomies[i];
-                if (economy.PlayerID != PlayerID)
-                    continue;
+                var day = days[i];
+                var lead = showLead ? ReplayEconomy.CalculateIncomeLead(day.Day, day.TotalIncome, opponentTotals, timing) : null;
 
-                totalIncome += economy.StartingIncome;
-
-                //The turn being shown only counts the builds that have happened so far.
-                var builds = i == turnIndex ? economy.Builds.Where(x => x.ActionIndex <= actionIndex) : economy.Builds;
-                var boughtUnits = new List<(string UnitName, int Count)>();
-
-                foreach (var build in builds)
-                {
-                    var existing = boughtUnits.FindIndex(x => x.UnitName == build.UnitName);
-                    if (existing >= 0)
-                        boughtUnits[existing] = (build.UnitName, boughtUnits[existing].Count + 1);
-                    else
-                        boughtUnits.Add((build.UnitName, 1));
-                }
-
-                var lead = showLead ? CalculateIncomeLead(turnEconomies, i, turnIndex, PlayerID, opponentID!.Value) : null;
-
-                rows.Add(new EconomyRow(economy.Day, boughtUnits, player.Country.Value.UnitPath, economy.StartingIncome, totalIncome, showLead, lead,
-                    rowIndex % 2 == 0 ? row_colour : alternate_row_colour));
-                rowIndex++;
+                rows.Add(new EconomyRow(day.Day, day.BoughtUnits, player.Country.Value.UnitPath, day.StartingIncome, day.TotalIncome, showLead, lead,
+                    i % 2 == 0 ? row_colour : alternate_row_colour));
             }
 
-            if (rowIndex == 0)
+            if (days.Count == 0)
             {
                 rows.Add(new SpriteText
                 {
@@ -145,7 +122,8 @@ namespace AWBWApp.Game.UI.Replay
                     Anchor = Anchor.TopRight,
                     Origin = Anchor.TopRight,
                     Padding = new MarginPadding { Top = 10, Right = 5 },
-                    Action = Close
+                    Action = Close,
+                    Alpha = closeable ? 1 : 0
                 },
                 new ColumnHeaders(showLead)
                 {
@@ -216,45 +194,6 @@ namespace AWBWApp.Game.UI.Replay
             return dimensions.ToArray();
         }
 
-        /// <summary>
-        /// How far the player's total property income is ahead of their opponent's on one of their turns.
-        /// The opponent's total jumps on each of their turns, so the player's total is measured against the
-        /// midpoint between the opponent's total before this turn and their total after their next turn.
-        /// </summary>
-        /// <param name="rowTurn">The turn index of the player's turn being measured.</param>
-        /// <param name="lastVisibleTurn">The last turn index the replay has reached. Later turns are not looked at.</param>
-        /// <returns>Null in the opening days, and when the opponent's next turn has not been reached, so the midpoint is not known yet.</returns>
-        public static long? CalculateIncomeLead(IReadOnlyList<TurnEconomy> economies, int rowTurn, int lastVisibleTurn, long playerID, long opponentID)
-        {
-            //The opening days are always a little uneven, and the lead says nothing useful about them.
-            if (rowTurn >= economies.Count || economies[rowTurn].Day <= lead_omitted_days)
-                return null;
-
-            long ownTotal = 0;
-            long opponentPreviousTotal = 0;
-
-            for (int i = 0; i <= rowTurn && i < economies.Count; i++)
-            {
-                if (economies[i].PlayerID == playerID)
-                    ownTotal += economies[i].StartingIncome;
-                else if (economies[i].PlayerID == opponentID)
-                    opponentPreviousTotal += economies[i].StartingIncome;
-            }
-
-            for (int i = rowTurn + 1; i <= lastVisibleTurn && i < economies.Count; i++)
-            {
-                if (economies[i].PlayerID != opponentID)
-                    continue;
-
-                var opponentNextTotal = opponentPreviousTotal + economies[i].StartingIncome;
-
-                //Doubled so that the midpoint stays a whole number until the end.
-                return (2 * ownTotal - opponentPreviousTotal - opponentNextTotal) / 2;
-            }
-
-            return null;
-        }
-
         private static SpriteText createCellText(string text, Anchor anchor, float size = 18) => new SpriteText
         {
             Anchor = anchor,
@@ -318,8 +257,9 @@ namespace AWBWApp.Game.UI.Replay
                                     Colour = text_colour,
                                     Text = "Income Lead",
                                     Tooltip = "How far ahead (+) or behind (-) of the opponent this player's total income is.\n"
-                                              + "Measured against the midpoint between the opponent's total before this turn and after their next one.\n"
-                                              + $"Blank for the first {lead_omitted_days} days, and until the opponent's next turn has been reached."
+                                              + "Measured against the midpoint between the opponent's totals either side of this turn,\n"
+                                              + "or against their total for the same day when both are paid at the same point in it.\n"
+                                              + $"Blank for the first {ReplayEconomy.LEAD_OMITTED_DAYS} days, and where the opponent's totals aren't known."
                                 }
                             }.Take(showLead ? 5 : 4).ToArray()
                         }

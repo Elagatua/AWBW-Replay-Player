@@ -20,7 +20,7 @@ namespace AWBWApp.Game.UI.Replay
 
         /// <summary>
         /// One entry per turn, indexed by turn index: whose turn it was, the property income they started it with, and what they bought.
-        /// Filled during setup and never changed by playback.
+        /// Set when a replay loads and never changed by playback.
         /// </summary>
         public List<TurnEconomy> TurnEconomies = new List<TurnEconomy>();
 
@@ -79,15 +79,30 @@ namespace AWBWApp.Game.UI.Replay
             TurnEconomies.Clear();
         }
 
-        public void RegisterTurnEconomy(TurnEconomy economy) => TurnEconomies.Add(economy);
-
         public void ShowStatsForPlayer(Dictionary<long, PlayerInfo> players, long playerID) => addWindow(playerID, new StatsPopup(this, players, playerID, turn, (p1, p2) => ComparePlayers(players, p1, p2)));
 
         /// <summary>
         /// Opens the economy window for a player, covering every turn up to and including the action the replay is showing.
+        /// In one on one games it also measures the player's income against their opponent's.
         /// </summary>
-        public void ShowEconomyForPlayer(Dictionary<long, PlayerInfo> players, long playerID, int turnIndex, int actionIndex) =>
-            addWindow(playerID, new EconomyStatsPopup(players, playerID, TurnEconomies, turnIndex, actionIndex));
+        public void ShowEconomyForPlayer(Dictionary<long, PlayerInfo> players, long playerID, int turnIndex, int actionIndex)
+        {
+            var player = players[playerID];
+            var days = ReplayEconomy.ForPlayer(TurnEconomies, playerID, turnIndex, actionIndex);
+
+            EconomyStatsPopup popup;
+
+            if (players.Count == 2)
+            {
+                var opponent = players.Values.Single(x => x.ID != playerID);
+                var opponentDays = ReplayEconomy.ForPlayer(TurnEconomies, opponent.ID, turnIndex, actionIndex);
+                popup = new EconomyStatsPopup(player, days, opponentDays, ReplayEconomy.GetTiming(player.RoundOrder, opponent.RoundOrder));
+            }
+            else
+                popup = new EconomyStatsPopup(player, days);
+
+            addWindow(playerID, popup);
+        }
 
         /// <summary>
         /// Replaces any window of the same kind already open for this player, and keeps at most two windows open.
@@ -149,24 +164,6 @@ namespace AWBWApp.Game.UI.Replay
         void Close();
     }
 
-    /// <summary>
-    /// What one turn did to its active player's economy.
-    /// </summary>
-    public class TurnEconomy
-    {
-        public long PlayerID;
-        public int Day;
-
-        /// <summary>
-        /// Property income the player was paid at the start of this turn. Repairs and combat funds are not part of it.
-        /// </summary>
-        public int StartingIncome;
-
-        /// <summary>
-        /// Units bought this turn, in order, with the index of the action that bought each.
-        /// </summary>
-        public List<(int ActionIndex, string UnitName)> Builds = new List<(int, string)>();
-    }
 
     public class PlayerStatsReadout
     {
