@@ -52,6 +52,41 @@ namespace AWBWApp.Game.Game.Logic
         /// </remarks>
         public static bool IsNeutralMargin(float margin) => margin <= NEUTRAL_MARGIN + 1e-4f;
 
+        /// <summary>
+        /// Whether a tile is neutral ground — close enough to a dead heat that both sides can still
+        /// argue over it, and so drawn as nobody's with the frontline running around it.
+        /// </summary>
+        /// <remarks>
+        /// Two conditions, because arrival is measured in two units and they do not answer the same
+        /// question.
+        /// <para>
+        /// <b>The same whole turn.</b> A player contests a tile by having a unit standing on it, and a
+        /// turn is when that happens. Two tanks that both arrive on turn 3 are both there on turn 3,
+        /// whatever either had left over on the way in — so the tile is neutral however wide the
+        /// fractional margin. Leaving this out was a real misreading: on Operation Mincemeat, Blue Moon
+        /// arrived at 2.33 and Orange Star at 3.00, a margin of 0.67, and the tile was drawn as settled
+        /// Blue Moon even though Orange Star could put a tank on it the same turn.
+        /// </para>
+        /// <para>
+        /// <b>Or within <see cref="NEUTRAL_MARGIN"/>.</b> The turn is a coarse unit, and two players
+        /// can land either side of a turn boundary while being a hair apart — 1.98 against 2.02 is
+        /// turn 2 against turn 3 and plainly still a frontline. The fractional margin catches those.
+        /// </para>
+        /// <para>
+        /// The fraction is still what decides <see cref="ReinforcementReachTile.OwnerID"/>, which is
+        /// the job it is good at: of two players arriving on the same turn, the one with movement to
+        /// spare is the one genuinely better placed. It simply is not what decides whether anybody else
+        /// has a say.
+        /// </para>
+        /// </remarks>
+        public static bool IsContested(ReinforcementReachTile tile)
+        {
+            if (tile.RunnerUpTurn != int.MaxValue && tile.ArrivalTurn == tile.RunnerUpTurn)
+                return true;
+
+            return IsNeutralMargin(tile.Margin);
+        }
+
         public readonly Bindable<ReinforcementReachTile[,]> Reach = new Bindable<ReinforcementReachTile[,]>();
 
         private readonly GameMap map;
@@ -124,11 +159,16 @@ namespace AWBWApp.Game.Game.Logic
                         {
                             //Whoever held the tile is now the runner up, so the margin is measured against them.
                             tile.Margin = tile.Arrival - score;
+                            tile.RunnerUpTurn = tile.ArrivalTurn;
                             tile.Arrival = score;
+                            tile.ArrivalTurn = turns[x, y];
                             tile.OwnerID = player.PlayerID;
                         }
                         else if (score - tile.Arrival < tile.Margin)
+                        {
                             tile.Margin = score - tile.Arrival;
+                            tile.RunnerUpTurn = turns[x, y];
+                        }
                     }
                 }
             }
@@ -169,7 +209,7 @@ namespace AWBWApp.Game.Game.Logic
             {
                 for (int y = 0; y < size.Y; y++)
                 {
-                    if (tiles[x, y].OwnerID.HasValue && IsNeutralMargin(tiles[x, y].Margin))
+                    if (tiles[x, y].OwnerID.HasValue && IsContested(tiles[x, y]))
                         seeds.Add(new ReachSeed(new Vector2I(x, y), 0));
                 }
             }
@@ -350,6 +390,8 @@ namespace AWBWApp.Game.Game.Logic
                 {
                     tiles[x, y].Arrival = float.PositiveInfinity;
                     tiles[x, y].Margin = float.PositiveInfinity;
+                    tiles[x, y].ArrivalTurn = int.MaxValue;
+                    tiles[x, y].RunnerUpTurn = int.MaxValue;
                     tiles[x, y].NeutralDistance = float.PositiveInfinity;
                 }
             }

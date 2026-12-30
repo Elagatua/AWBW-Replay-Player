@@ -80,7 +80,7 @@ namespace AWBWApp.Game.UI
             if (!tile.OwnerID.HasValue)
                 return null;
 
-            return ReinforcementReachGenerator.IsNeutralMargin(tile.Margin) ? null : tile.OwnerID;
+            return ReinforcementReachGenerator.IsContested(tile) ? null : tile.OwnerID;
         }
 
         private static readonly (int X, int Y)[] neighbour_offsets = { (0, -1), (0, 1), (-1, 0), (1, 0) };
