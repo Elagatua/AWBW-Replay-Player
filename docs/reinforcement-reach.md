@@ -18,16 +18,21 @@ For a chosen reference unit (default Tank) and each player `p`:
 | `OwnerID` | the player whose production reaches this tile soonest |
 | `Arrival` | fractional turns for that player to arrive |
 | `Margin` | how much later the next soonest player arrives |
+| `ArrivalTurn` / `RunnerUpTurn` | the **whole** turn each of those two first has a unit standing here |
 | `NeutralDistance` | how many of the owner's own moves this tile is back from the front |
 
 `Margin` is where "safe" actually lives. 0 is a dead heat — a true frontline. 2 or
 more means the owner gets a whole turn to react before anyone else can be there.
 
-`Margin` decides where the front *is* — a tile within `NEUTRAL_MARGIN` is contested,
-drawn as nobody's and left bare, with [the frontline](#the-frontline) running around
-the band rather than through it. `NeutralDistance` says how far from that front you
-are standing, and it is the one the overlay's strength is drawn from. See
-[Strength](#strength).
+The two turn numbers are kept alongside it rather than derived from it, because they
+answer a different question. A margin is a fraction of a turn; a turn is when a unit
+is actually there. Both are needed to say where the front *is* — see
+[What counts as contested](#what-counts-as-contested) — and a contested tile is drawn
+as nobody's and left bare, with [the frontline](#the-frontline) running around the
+band rather than through it.
+
+`NeutralDistance` says how far from that front you are standing, and it is the one the
+overlay's strength is drawn from. See [Strength](#strength).
 
 ### Which units can be measured
 
@@ -134,11 +139,12 @@ Each tile draws three things, in this order:
 
 ### The frontline
 
-A tile whose margin is `ReinforcementReachGenerator.NEUTRAL_MARGIN` (0.5) or less is
-**contested**, and `shownOwner` reports it as nobody's. Test it through
-`IsNeutralMargin`, never with a bare `<=` — see [Ties](#ties). Contested ground is
-left completely bare — no tint — and the line is drawn *around* that band rather than
-through it.
+A tile is **contested** when two players arrive on the same whole turn, or within
+`ReinforcementReachGenerator.NEUTRAL_MARGIN` (0.5) of a turn of each other, and
+`shownOwner` reports it as nobody's. Ask `IsContested` — never test either condition
+yourself; see [What counts as contested](#what-counts-as-contested). Contested ground
+is left completely bare — no tint — and the line is drawn *around* that band rather
+than through it.
 
 An edge is drawn on a side when the neighbour across it has a different shown owner.
 Off the edge of the field counts as the same owner, so the map's own border is never
@@ -159,10 +165,53 @@ also keeps it visible along the front, where the tint is at its faintest.
 The field still knows who is marginally ahead on contested ground. It is simply not
 worth saying, since the whole point of that band is that neither side holds it yet.
 
-#### Ties
+#### What counts as contested
 
-**Never compare a margin against `NEUTRAL_MARGIN` with a bare `<=`.** Use
-`ReinforcementReachGenerator.IsNeutralMargin`, which allows `1e-4`.
+**Ask `ReinforcementReachGenerator.IsContested`.** Never test the margin yourself —
+there are two conditions and the margin is only one of them.
+
+```
+contested  =  the two players arrive on the SAME WHOLE TURN
+           OR their fractional margin is within NEUTRAL_MARGIN
+```
+
+##### The same whole turn
+
+A player contests a tile by having a unit standing on it, and **a turn is when that
+happens**. Two tanks that both arrive on turn 3 are both there on turn 3, whatever
+either had left over on the way in. So equal turns means neutral ground however wide
+the fractional margin.
+
+Leaving this out was a real misreading, reported on **Operation Mincemeat** (map
+128091) at tile `(3,16)`:
+
+| | arrival | whole turn | spent that turn |
+|---|---|---|---|
+| Blue Moon | 2.3333 | **3** | 2 of 6 |
+| Orange Star, from the base at `(4,1)` | 3.0000 | **3** | 6 of 6 |
+
+A margin of 0.67 is past the threshold, so the tile was drawn as settled Blue Moon —
+while Orange Star could put a tank on it that same turn. Across that map the rule
+moves 8 tiles of 425, taking contested ground from 73 to 81. It is a correction, not
+a redesign.
+
+The fraction still decides `OwnerID`, which is the job it is good at: of two players
+arriving on the same turn, the one with movement to spare is genuinely better placed.
+It is simply not what decides whether anybody else has a say.
+
+> `RunnerUpTurn` is `int.MaxValue` where there is no runner-up. Guard that before
+> comparing, or a tile nobody else reaches — and an empty field, where *both* turns are
+> absent — compares equal and reads as a dead heat.
+
+##### Or within `NEUTRAL_MARGIN`
+
+The turn is a coarse unit, and two players can land either side of a boundary while
+being as close as the measurement allows: the owner spending its whole turn to arrive
+at 2.0, the runner-up arriving on the next turn's first point at 2.1667. A sixth of a
+turn apart and plainly a frontline, which the same-turn rule alone would miss.
+
+**Never compare that margin against `NEUTRAL_MARGIN` with a bare `<=`.**
+`IsNeutralMargin` allows `1e-4`.
 
 An arrival is `turns - 1 + spent / range`, in single precision. Two players exactly
 half a turn apart — a tank reaching a tile with 1 movement point of its second turn
@@ -262,10 +311,13 @@ everything beyond some distance flattens, and none so small that the whole board
 in one band.
 
 `NeutralDistance` is measured after every player has been searched, because neutral
-ground is defined by the comparison between them. Every tile whose margin is within
-`NEUTRAL_MARGIN` seeds one further search per player, and a tile takes its answer from
-its own owner's. That is what makes the unit the ruler: four mountains back from the
-line is further than four plains, and a slower CO measures a longer way home.
+ground is defined by the comparison between them. Every tile `IsContested` accepts
+seeds one further search per player, and a tile takes its answer from its own owner's.
+It is the same test the drawable uses, so the ground the strength is measured from is
+exactly the ground drawn bare.
+
+That is what makes the unit the ruler: four mountains back from the line is further
+than four plains, and a slower CO measures a longer way home.
 
 A map with no neutral ground — one surviving player, or two sealed apart — has no
 front to measure from, so every tile keeps an infinite distance and is drawn as
@@ -537,9 +589,11 @@ map every tile of the bases' own row is within one turn of one end or the other,
 the spill into a second turn has to be looked for off that row.
 
 [`TestReinforcementReachMargin`](../AWBWApp.Game.Tests/TestReinforcementReachMargin.cs)
-covers [Ties](#ties): that an exact dead heat and an exact half turn both read as
-neutral, and that the tolerance which gets them there is nowhere near wide enough to
-swallow the next real margin up.
+covers [What counts as contested](#what-counts-as-contested): that two players arriving
+on the same turn read as neutral however wide the margin between them, that arriving a
+turn later does not, that a tile with no runner-up is not caught by two absent turn
+numbers comparing equal, and — for the fractional half of the rule — that an exact dead
+heat and an exact half turn both read as neutral while the next real margin up does not.
 
 [`TestReinforcementReachPalette`](../AWBWApp.Game.Tests/TestReinforcementReachPalette.cs)
 covers [Colour](#colour) — the Oklab conversions underneath it, and the palette itself.

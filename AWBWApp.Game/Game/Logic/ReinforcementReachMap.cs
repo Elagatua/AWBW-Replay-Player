@@ -28,6 +28,23 @@ namespace AWBWApp.Game.Game.Logic
         public float Margin;
 
         /// <summary>
+        /// The whole turn <see cref="OwnerID"/> first has a unit standing here, and the whole turn the
+        /// next soonest player does. <see cref="int.MaxValue"/> where there is no such player.
+        /// </summary>
+        /// <remarks>
+        /// Kept alongside <see cref="Margin"/> rather than derived from it, because they answer
+        /// different questions and only one of them is about what a player can do. A margin is a
+        /// fraction of a turn; a turn is when a unit is actually there. Two players who both arrive on
+        /// turn 3 are contesting the tile however much movement either had left over, so a tile whose
+        /// two turns are equal is neutral ground no matter what the margin says. See
+        /// <see cref="ReinforcementReachGenerator.IsContested"/>.
+        /// </remarks>
+        public int ArrivalTurn;
+
+        /// <inheritdoc cref="ArrivalTurn"/>
+        public int RunnerUpTurn;
+
+        /// <summary>
         /// How many of the owner's own moves this tile is from the nearest neutral tile, fractionally.
         /// A neutral tile reads 0, one full move back from the front reads 1, and infinity means this
         /// tile cannot reach a frontline at all — which on a map with no contested ground is every

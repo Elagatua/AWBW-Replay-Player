@@ -1429,7 +1429,19 @@ namespace AWBWApp.Game.Game.Logic
             var field = reinforcementReachGenerator?.Reach.Value;
 
             if (field == null || position.X < 0 || position.Y < 0 || position.X >= field.GetLength(0) || position.Y >= field.GetLength(1))
-                return new ReinforcementReachTile { Arrival = float.PositiveInfinity, Margin = float.PositiveInfinity };
+            {
+                //The turns are spelled out rather than left to default, because their "nobody" is
+                //int.MaxValue and a struct's is 0 — which would make the two compare equal and read as
+                //a dead heat. See ReinforcementReachGenerator.IsContested.
+                return new ReinforcementReachTile
+                {
+                    Arrival = float.PositiveInfinity,
+                    Margin = float.PositiveInfinity,
+                    ArrivalTurn = int.MaxValue,
+                    RunnerUpTurn = int.MaxValue,
+                    NeutralDistance = float.PositiveInfinity
+                };
+            }
 
             return field[position.X, position.Y];
         }

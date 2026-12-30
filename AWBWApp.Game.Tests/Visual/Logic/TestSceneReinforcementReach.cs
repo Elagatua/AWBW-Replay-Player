@@ -110,6 +110,57 @@ namespace AWBWApp.Game.Tests.Visual.Logic
         }
 
         /// <summary>
+        /// The whole turn each side arrives on, which is half of what decides whether a tile is
+        /// contested.
+        /// </summary>
+        /// <remarks>
+        /// This map is too symmetric to produce the case the rule exists for — two players arriving on
+        /// the same turn with a wide margin between them, which needs an asymmetric approach like
+        /// Operation Mincemeat's. <c>TestReinforcementReachMargin</c> covers the rule itself; what is
+        /// worth pinning here is that the numbers reach the tile at all, since the search has always
+        /// computed them and they used to be thrown away.
+        /// </remarks>
+        [Test]
+        public void TestArrivalTurnsAreCarriedOntoTheTile()
+        {
+            //An arrival is turns - 1 + spent / range with spent never zero, so the whole turn is always
+            //the arrival rounded up. That ties the field to the same search rather than to a guess.
+            AddAssert("Every turn is its own arrival rounded up", () =>
+            {
+                for (int x = 0; x < map_width; x++)
+                {
+                    var tile = tileAt(x);
+
+                    if (float.IsPositiveInfinity(tile.Arrival))
+                        continue;
+
+                    if (tile.ArrivalTurn != (int)System.MathF.Ceiling(tile.Arrival))
+                        return false;
+                }
+
+                return true;
+            });
+
+            AddAssert("Both sides reach the seam on the same turn",
+                () => tileAt(map_width / 2).ArrivalTurn == tileAt(map_width / 2).RunnerUpTurn);
+
+            AddAssert("A base is reached by its owner well before anyone else",
+                () => tileAt(0).RunnerUpTurn > tileAt(0).ArrivalTurn);
+
+            //A severed map leaves each half owned outright, with no second player to compare against.
+            //That is the case the int.MaxValue guard in IsContested exists for, so it is worth knowing
+            //the generator really does leave it there rather than a 0 that would compare equal.
+            AddStep("Wall the middle with pipe seams", () => loadTwoBaseMap(map_width / 2));
+            AddUntilStep("Wait for the field", () => ownerAt(0).HasValue);
+
+            AddAssert("Nobody is a runner up on a severed map",
+                () => tileAt(3).RunnerUpTurn == int.MaxValue && tileAt(map_width - 4).RunnerUpTurn == int.MaxValue);
+
+            AddAssert("And so neither half is contested",
+                () => !ReinforcementReachGenerator.IsContested(tileAt(3)) && !ReinforcementReachGenerator.IsContested(tileAt(map_width - 4)));
+        }
+
+        /// <summary>
         /// The overlay's strength comes from this rather than from the margin, so it is worth pinning
         /// to exact numbers: a tile reads how many of the measured unit's moves it is behind the front.
         /// </summary>
